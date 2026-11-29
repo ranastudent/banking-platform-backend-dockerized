@@ -937,7 +937,7 @@ describe(
       expect(
         responseBody.message,
       ).toBe(
-        "Withdrawal transaction created successfully",
+         "Withdrawal request created successfully; funds are on hold pending admin review",
       );
 
       expect(

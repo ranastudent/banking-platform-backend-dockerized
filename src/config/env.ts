@@ -490,7 +490,7 @@ export const env = {
     ),
     dailyTransferLimit: parsePositiveDecimalString(
       process.env.DAILY_TRANSFER_LIMIT,
-      "100000.00",
+      "25000.00",
       "DAILY_TRANSFER_LIMIT",
     ),
     transferMaxAmount: parsePositiveDecimalString(

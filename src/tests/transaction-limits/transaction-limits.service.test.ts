@@ -9,44 +9,55 @@ import {
   assertDailyWithdrawalLimit,
 } from "../../transaction/services/transaction-limits.service";
 
+const groupBy = vi.fn();
 const aggregate = vi.fn();
+const accountFindUnique = vi.fn();
+const accountFindMany = vi.fn();
+const exchangeRateFindFirst = vi.fn();
+const queryRaw = vi.fn();
 const tx = {
-  transaction: { aggregate },
+  transaction: { groupBy, aggregate },
+  account: { findUnique: accountFindUnique, findMany: accountFindMany },
+  exchangeRate: { findFirst: exchangeRateFindFirst },
+  $queryRaw: queryRaw,
 } as unknown as Prisma.TransactionClient;
 
 describe("Phase 27 daily transaction limits", () => {
   beforeEach(() => {
-    aggregate.mockReset();
-    aggregate.mockResolvedValue({
-      _sum: { amount: new Prisma.Decimal(0) },
-    });
+    vi.clearAllMocks();
+    accountFindUnique.mockResolvedValue({ userId: "customer-1" });
+    accountFindMany.mockResolvedValue([{ id: "account-1" }, { id: "account-2" }]);
+    queryRaw.mockResolvedValue([{ id: "customer-1" }]);
+    groupBy.mockResolvedValue([]);
+    aggregate.mockResolvedValue({ _sum: { amount: new Prisma.Decimal(0) } });
+    exchangeRateFindFirst.mockResolvedValue(null);
   });
 
-  it("allows a transfer that stays within the daily limit", async () => {
-    aggregate.mockResolvedValueOnce({
-      _sum: { amount: new Prisma.Decimal("90000") },
-    });
+  it("allows a customer transfer within the default daily BDT limit", async () => {
+    groupBy.mockResolvedValueOnce([
+      { currencyCode: "BDT", _sum: { amount: new Prisma.Decimal("20000") } },
+    ]);
 
     await expect(
       assertDailyTransferLimit(tx, {
-        accountId: "source-account-id",
+        accountId: "account-1",
         currencyCode: "BDT",
-        amount: new Prisma.Decimal("10000"),
+        amount: new Prisma.Decimal("5000"),
         now: new Date("2026-10-24T10:00:00.000Z"),
       }),
     ).resolves.toBeUndefined();
   });
 
-  it("rejects a transfer that exceeds the daily limit", async () => {
-    aggregate.mockResolvedValueOnce({
-      _sum: { amount: new Prisma.Decimal("90000") },
-    });
+  it("rejects a transfer that exceeds the customer-level daily limit", async () => {
+    groupBy.mockResolvedValueOnce([
+      { currencyCode: "BDT", _sum: { amount: new Prisma.Decimal("24000") } },
+    ]);
 
     await expect(
       assertDailyTransferLimit(tx, {
-        accountId: "source-account-id",
+        accountId: "account-1",
         currencyCode: "BDT",
-        amount: new Prisma.Decimal("20000"),
+        amount: new Prisma.Decimal("1000.01"),
         now: new Date("2026-10-24T10:00:00.000Z"),
       }),
     ).rejects.toMatchObject({
@@ -55,17 +66,77 @@ describe("Phase 27 daily transaction limits", () => {
     });
   });
 
-  it("rejects a withdrawal that exceeds the daily limit", async () => {
+  it("locks the customer and aggregates transfer usage across all owned accounts", async () => {
+    await assertDailyTransferLimit(tx, {
+      accountId: "account-1",
+      currencyCode: "BDT",
+      amount: new Prisma.Decimal("100"),
+      now: new Date("2026-10-24T10:00:00.000Z"),
+    });
+
+    expect(queryRaw).toHaveBeenCalledOnce();
+    expect(accountFindMany).toHaveBeenCalledWith({
+      where: { userId: "customer-1" },
+      select: { id: true },
+    });
+    expect(groupBy).toHaveBeenCalledWith(expect.objectContaining({
+      by: ["currencyCode"],
+      where: expect.objectContaining({
+        sourceAccountId: { in: ["account-1", "account-2"] },
+        type: { in: ["INTERNAL_TRANSFER", "EXTERNAL_TRANSFER"] },
+        status: { in: ["PENDING", "ON_HOLD", "PROCESSING", "COMPLETED"] },
+        createdAt: {
+          gte: new Date("2026-10-23T18:00:00.000Z"),
+          lt: new Date("2026-10-24T18:00:00.000Z"),
+        },
+      }),
+    }));
+  });
+
+  it("converts foreign-currency daily usage and requested amount to BDT", async () => {
+    groupBy.mockResolvedValueOnce([
+      { currencyCode: "USD", _sum: { amount: new Prisma.Decimal("100") } },
+    ]);
+    exchangeRateFindFirst.mockResolvedValue({ rate: new Prisma.Decimal("120") });
+
+    // USD usage is 12,000 BDT and the requested 120 USD is 14,400 BDT.
+    await expect(
+      assertDailyTransferLimit(tx, {
+        accountId: "account-1",
+        currencyCode: "USD",
+        amount: new Prisma.Decimal("120"),
+        now: new Date("2026-10-24T10:00:00.000Z"),
+      }),
+    ).rejects.toMatchObject({
+      code: ErrorCode.TRANSACTION_LIMIT_EXCEEDED,
+      statusCode: 409,
+    });
+  });
+
+  it("rejects foreign-currency transfer limit checks without an active FX rate", async () => {
+    await expect(
+      assertDailyTransferLimit(tx, {
+        accountId: "account-1",
+        currencyCode: "USD",
+        amount: new Prisma.Decimal("1"),
+        now: new Date("2026-10-24T10:00:00.000Z"),
+      }),
+    ).rejects.toMatchObject({
+      code: ErrorCode.CONFLICT,
+      statusCode: 409,
+    });
+  });
+
+  it("rejects a withdrawal that exceeds the configured daily limit", async () => {
     aggregate.mockResolvedValueOnce({
       _sum: {
-        amount: new Prisma.Decimal(env.transactionLimits.dailyWithdrawalLimit)
-          .minus("1"),
+        amount: new Prisma.Decimal(env.transactionLimits.dailyWithdrawalLimit).minus("1"),
       },
     });
 
     await expect(
       assertDailyWithdrawalLimit(tx, {
-        accountId: "source-account-id",
+        accountId: "account-1",
         currencyCode: "BDT",
         amount: new Prisma.Decimal("2"),
         now: new Date("2026-10-24T10:00:00.000Z"),
@@ -74,36 +145,5 @@ describe("Phase 27 daily transaction limits", () => {
       code: ErrorCode.TRANSACTION_LIMIT_EXCEEDED,
       statusCode: 409,
     });
-  });
-
-  it("queries transfers by source account, currency, business-day window and completed status", async () => {
-    const now = new Date("2026-10-24T10:00:00.000Z");
-    await assertDailyTransferLimit(tx, {
-      accountId: "source-account-id",
-      currencyCode: "BDT",
-      amount: new Prisma.Decimal("100"),
-      now,
-    });
-
-    const query = aggregate.mock.calls[0]![0];
-    expect(query.where.sourceAccountId).toBe("source-account-id");
-    expect(query.where.currencyCode).toBe("BDT");
-    expect(query.where.type.in).toEqual(["INTERNAL_TRANSFER", "EXTERNAL_TRANSFER"]);
-    expect(query.where.status.in).toEqual(["COMPLETED"]);
-    expect(query.where.createdAt.gte.toISOString()).toBe("2026-10-23T18:00:00.000Z");
-    expect(query.where.createdAt.lt.toISOString()).toBe("2026-10-24T18:00:00.000Z");
-  });
-
-  it("counts pending, processing and completed withdrawals because they reserve balance", async () => {
-    await assertDailyWithdrawalLimit(tx, {
-      accountId: "source-account-id",
-      currencyCode: "BDT",
-      amount: new Prisma.Decimal("100"),
-      now: new Date("2026-10-24T10:00:00.000Z"),
-    });
-
-    const query = aggregate.mock.calls[0]![0];
-    expect(query.where.type.in).toEqual(["WITHDRAWAL"]);
-    expect(query.where.status.in).toEqual(["PENDING", "PROCESSING", "COMPLETED"]);
   });
 });

@@ -12,6 +12,8 @@ import type { WithdrawalInput } from "../../account/schemas/withdrawal.schema";
 import type { AuthUser } from "../../types/auth";
 import { assertDailyWithdrawalLimit } from "./transaction-limits.service";
 
+const WITHDRAWAL_HOLD_MS = 24 * 60 * 60 * 1000;
+
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -210,13 +212,10 @@ const ensureWithdrawalTransactionLimit = (
 /*
  * 13.10
  *
- * Debit only availableBalance.
- *
- * The database WHERE condition provides an additional
- * defense-in-depth check so the balance can never become
- * negative through this operation.
+ * Place the requested amount on hold. The funds remain in the account
+ * but are no longer available for spending while admin review is pending.
  */
-const debitWithdrawalBalance = async (
+const holdWithdrawalBalance = async (
   tx: Prisma.TransactionClient,
   balanceId: string | null,
   withdrawalAmount: Prisma.Decimal,
@@ -229,20 +228,22 @@ const debitWithdrawalBalance = async (
     );
   }
 
-  const updated =
-    await tx.accountBalance.updateMany({
-      where: {
-        id: balanceId,
-        availableBalance: {
-          gte: withdrawalAmount,
-        },
+  const updated = await tx.accountBalance.updateMany({
+    where: {
+      id: balanceId,
+      availableBalance: {
+        gte: withdrawalAmount,
       },
-      data: {
-        availableBalance: {
-          decrement: withdrawalAmount,
-        },
+    },
+    data: {
+      availableBalance: {
+        decrement: withdrawalAmount,
       },
-    });
+      lockedBalance: {
+        increment: withdrawalAmount,
+      },
+    },
+  });
 
   if (updated.count !== 1) {
     throw new AppError(
@@ -252,18 +253,15 @@ const debitWithdrawalBalance = async (
     );
   }
 
-  const balance =
-    await tx.accountBalance.findUnique({
-      where: {
-        id: balanceId,
-      },
-      select: {
-        id: true,
-        currencyCode: true,
-        availableBalance: true,
-        lockedBalance: true,
-      },
-    });
+  const balance = await tx.accountBalance.findUnique({
+    where: { id: balanceId },
+    select: {
+      id: true,
+      currencyCode: true,
+      availableBalance: true,
+      lockedBalance: true,
+    },
+  });
 
   if (!balance) {
     throw new AppError(
@@ -290,6 +288,7 @@ const createWithdrawalTransaction = async (
   accountId: string,
   amount: Prisma.Decimal,
   currencyCode: string,
+  expiresAt: Date,
   additionalMetadata?: Prisma.InputJsonObject,
 ) => {
   return tx.transaction.create({
@@ -302,12 +301,14 @@ const createWithdrawalTransaction = async (
       sourceAccountId: accountId,
       destinationAccountId: null,
       provider: "INTERNAL",
+      expiresAt,
 
       metadata: {
         operation: "ACCOUNT_WITHDRAWAL",
         accountId,
         currencyCode,
         ...(additionalMetadata ?? {}),
+        withdrawalHoldMode: "LOCKED",
       },
     },
     select: {
@@ -320,6 +321,7 @@ const createWithdrawalTransaction = async (
       sourceAccountId: true,
       destinationAccountId: true,
       provider: true,
+      expiresAt: true,
       createdAt: true,
     },
   });
@@ -524,10 +526,10 @@ export const prepareWithdrawal = async (
 
     /*
      * 13.10
-     * Debit account balance.
+     * Move the amount from available to locked balance.
      */
-    const debitedBalance =
-      await debitWithdrawalBalance(
+    const heldBalance =
+      await holdWithdrawalBalance(
         tx,
         balance.id,
         amount,
@@ -547,6 +549,7 @@ export const prepareWithdrawal = async (
         account.id,
         amount,
         currency.code,
+        new Date(Date.now() + WITHDRAWAL_HOLD_MS),
         options.transactionMetadata,
       );
     
@@ -567,7 +570,7 @@ export const prepareWithdrawal = async (
         currency.code,
         amount,
         balance.availableBalance,
-        debitedBalance.availableBalance,
+        heldBalance.availableBalance,
       );
     simulateWithdrawalFailure(
       options.failurePoint,
@@ -602,8 +605,8 @@ export const prepareWithdrawal = async (
         payload: {
           userId: account.user_id,
           notificationType: "WITHDRAWAL_SUCCESS",
-          title: "Withdrawal successful",
-          message: `Your withdrawal of ${amount.toString()} ${currency.code} was recorded successfully. Reference: ${transaction.reference}.`,
+          title: "Withdrawal request submitted",
+          message: `Your withdrawal request for ${amount.toString()} ${currency.code} is pending admin review. It expires in 24 hours if no action is taken. Reference: ${transaction.reference}.`,
           metadata: {
             transactionId: transaction.id,
             transactionReference: transaction.reference,
@@ -634,10 +637,10 @@ export const prepareWithdrawal = async (
         balance.availableBalance.toString(),
 
       balanceAfter:
-        debitedBalance.availableBalance.toString(),
+        heldBalance.availableBalance.toString(),
 
       lockedBalance:
-        debitedBalance.lockedBalance.toString(),
+        heldBalance.lockedBalance.toString(),
 
       transaction: {
         id: transaction.id,
@@ -656,6 +659,8 @@ export const prepareWithdrawal = async (
           transaction.destinationAccountId,
         provider:
           transaction.provider,
+        expiresAt:
+          transaction.expiresAt,
         createdAt:
           transaction.createdAt,
       },

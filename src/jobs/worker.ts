@@ -29,6 +29,7 @@ import { isNotificationEventPayload, isTransferCommittedPayload } from "./types"
 import { logger } from "../observability/logger";
 import { recordQueueFailure } from "../observability/metrics";
 import { runDepositReconciliation } from "../deposits/services/deposit.reconciliation.service";
+import { expirePendingWithdrawals } from "../admin/services/withdrawal.service";
 
 let workerConnection: ReturnType<typeof createBullMqConnection> | null = null;
 let worker: Worker<BackgroundJobData, void, BackgroundJobName> | null = null;
@@ -69,6 +70,7 @@ const createWorker = (): Worker<BackgroundJobData, void, BackgroundJobName> => {
 };
 
 let depositReconciliationTimer: NodeJS.Timeout | null = null;
+let withdrawalExpiryTimer: NodeJS.Timeout | null = null;
 let shuttingDown = false;
 const shutdownWorker = async (signal: string): Promise<void> => {
   if (shuttingDown) return;
@@ -134,6 +136,27 @@ const start = async (): Promise<void> => {
     });
   }, 5 * 60 * 1000);
   depositReconciliationTimer.unref();
+  // Release expired withdrawal holds every minute. The DB sweep uses row
+  // locks and conditional status transitions, so multiple worker replicas
+  // can safely execute it concurrently.
+  withdrawalExpiryTimer = setInterval(() => {
+    void expirePendingWithdrawals().then((count) => {
+      if (count > 0) logger.info("withdrawal.expiry.completed", { expiredCount: count });
+    }).catch((error: unknown) => {
+      logger.error("withdrawal.expiry.failed", {
+        errorName: error instanceof Error ? error.name : "UnknownError",
+        errorMessage: process.env.NODE_ENV === "production" ? undefined : String(error),
+      });
+    });
+  }, 60 * 1000);
+  withdrawalExpiryTimer.unref();
+  void expirePendingWithdrawals().then((count) => {
+    if (count > 0) logger.info("withdrawal.expiry.initial_completed", { expiredCount: count });
+  }).catch((error: unknown) => {
+    logger.error("withdrawal.expiry.initial_failed", {
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
+  });
   void runDepositReconciliation().catch((error: unknown) => {
     logger.error("deposit.reconciliation.initial_failed", {
       errorName: error instanceof Error ? error.name : "UnknownError",

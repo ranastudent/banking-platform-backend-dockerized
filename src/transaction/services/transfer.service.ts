@@ -4,6 +4,7 @@ import { performance } from "node:perf_hooks";
 import { Prisma } from "@prisma/client";
 
 import { prisma } from "../../config/prisma";
+import { env } from "../../config/env";
 import { writeAuditLog } from "../../audit/audit.service";
 import type { AuditContext } from "../../audit/audit.types";
 import { AppError } from "../../errors/AppError";
@@ -788,11 +789,109 @@ export const prepareTransfer = async (
          * transfer/withdrawal from this account must wait until this
          * transaction commits or rolls back before calculating its total.
          */
-        await assertDailyTransferLimit(tx, {
+        const requiresDailyLimitApproval = await assertDailyTransferLimit(tx, {
           accountId: sender.id,
           currencyCode: currency.code,
           amount,
+          onExceeded: "REQUIRE_APPROVAL",
         });
+
+        if (requiresDailyLimitApproval) {
+          // Reserve funds immediately: available -> locked. This transaction
+          // remains in PENDING and consumes daily customer capacity.
+          const reserve = await tx.accountBalance.updateMany({
+            where: {
+              id: senderBalance.id,
+              availableBalance: { gte: amount },
+            },
+            data: {
+              availableBalance: { decrement: amount },
+              lockedBalance: { increment: amount },
+            },
+          });
+          if (reserve.count !== 1) {
+            throw new AppError("Insufficient available balance to reserve transfer", 409, ErrorCode.INSUFFICIENT_BALANCE);
+          }
+
+          const pending = await tx.transaction.create({
+            data: {
+              reference: `TRF-APR-${randomUUID()}`,
+              type: "INTERNAL_TRANSFER",
+              status: "PENDING",
+              amount,
+              currencyCode: currency.code,
+              sourceAccountId: sender.id,
+              destinationAccountId: receiver.id,
+              provider: "INTERNAL",
+              metadata: {
+                operation: "INTERNAL_FUND_TRANSFER",
+                dailyLimitApprovalRequired: true,
+                reservedAmount: amount.toString(),
+                requestedByUserId: user.id,
+                dailyLimitBdt: env.transactionLimits.dailyTransferLimit,
+              },
+            },
+            select: {
+              id: true, reference: true, type: true, status: true, amount: true,
+              currencyCode: true, sourceAccountId: true, destinationAccountId: true,
+              provider: true, createdAt: true,
+            },
+          });
+
+          await writeAuditLog({
+            userId: user.id,
+            action: "TRANSFER_SUBMITTED_FOR_DAILY_LIMIT_APPROVAL",
+            resource: "TRANSACTION",
+            resourceId: pending.id,
+            description: `Transfer ${pending.reference} reserved and submitted for admin approval because the customer daily limit was exceeded.`,
+            ...auditContext,
+            metadata: {
+              amount: amount.toString(),
+              currencyCode: currency.code,
+              senderAccount: sender.account_number,
+              receiverAccount: receiver.account_number,
+              fundsReserved: true,
+            },
+          }, tx);
+
+          if (idempotencyRecordId) {
+            const completion = await tx.idempotencyRecord.updateMany({
+              where: { id: idempotencyRecordId, userId: user.id, responseStatus: null },
+              data: {
+                responseStatus: 202,
+                responseBody: {
+                  message: "Transfer submitted for admin approval; funds reserved.",
+                  transaction: { id: pending.id, reference: pending.reference, status: "PENDING" },
+                },
+              },
+            });
+            if (completion.count !== 1) {
+              throw new AppError("Unable to complete idempotency record", 409, ErrorCode.CONFLICT);
+            }
+          }
+
+          await tx.outboxEvent.create({
+            data: {
+              eventType: "NOTIFICATION_REQUESTED",
+              payload: {
+                userId: user.id,
+                notificationType: "TRANSACTION",
+                title: "Transfer pending approval",
+                message: "Your transfer exceeds the daily limit and is awaiting admin approval. Funds have been reserved.",
+                metadata: { transactionId: pending.id, reference: pending.reference },
+              },
+            },
+          });
+
+          return {
+            approvalRequired: true as const,
+            transaction: { ...pending, amount: pending.amount.toString() },
+            senderAccount: sender.account_number,
+            receiverAccount: receiver.account_number,
+            amount: amount.toString(),
+            currency: currency.code,
+          };
+        }
 
         /*
          * Admin approval is bound to the original held transaction. Lock and

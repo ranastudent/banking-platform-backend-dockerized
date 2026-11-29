@@ -253,6 +253,7 @@ model User {
   auditLogs                AuditLog[]               @relation("UserAuditLogs")
   beneficiaries            Beneficiary[]
   emailVerificationOtps    EmailVerificationOtp[]
+  transferOtps             TransferOtp[]
   passwordResetTokens      PasswordResetToken[]
   passwordResetOtps        PasswordResetOtp[]
   reviewedFXRequests       ForeignCurrencyRequest[] @relation("FXRequestReviewer")
@@ -276,6 +277,7 @@ model User {
   transactionDecisionExplanations TransactionDecisionExplanation[]
   depositRequests                 DepositRequest[]
   performedReconciliationRecords DepositReconciliationRecord[]
+  reviewedWithdrawals             Transaction[]               @relation("TransactionWithdrawalReviewer")
 
   @@index([role])
   @@index([status])
@@ -409,6 +411,11 @@ model Transaction {
   metadata                    Json?
   createdAt                   DateTime                     @default(now()) @map("created_at")
   updatedAt                   DateTime                     @updatedAt @map("updated_at")
+  expiresAt                   DateTime?                    @map("expires_at")
+  reviewedBy                  String?                      @map("reviewed_by") @db.Uuid
+  reviewedAt                  DateTime?                    @map("reviewed_at")
+  withdrawalDecision          WithdrawalDecision?          @map("withdrawal_decision")
+  withdrawalReviewer          User?                        @relation("TransactionWithdrawalReviewer", fields: [reviewedBy], references: [id], onDelete: SetNull)
   externalProviderTransaction ExternalProviderTransaction?
   ledgerEntries               LedgerEntry[]
   reserveMovements            ReserveMovement[]
@@ -427,6 +434,8 @@ model Transaction {
   journalEntries       JournalEntry[]
 
   @@index([status, createdAt])
+  @@index([type, status, expiresAt], map: "transactions_withdrawal_expiry_idx")
+  @@index([reviewedBy, reviewedAt])
   @@index([sourceAccountId, createdAt])
   @@index([destinationAccountId, createdAt])
   // Supports account-scoped transaction history with deterministic cursor ordering.
@@ -436,6 +445,8 @@ model Transaction {
   @@index([createdAt(sort: Desc), id(sort: Desc)], map: "transactions_created_id_desc_idx")
   // Supports the anomaly detector's source-account/currency/status/time-window lookup.
   @@index([sourceAccountId, currencyCode, status, createdAt(sort: Desc)], map: "transactions_anomaly_history_idx")
+  // Customer-level daily transfer limit scans outgoing transfer statuses by owned accounts and business-day window.
+  @@index([sourceAccountId, type, status, createdAt], map: "transactions_customer_daily_transfer_limit_idx")
   @@index([provider, providerTransactionId])
   @@index([currencyCode, createdAt])
   @@index([idempotencyKey])
@@ -662,6 +673,24 @@ model EmailVerificationOtp {
   @@map("email_verification_otps")
 }
 
+
+
+model TransferOtp {
+  id             String   @id @default(uuid()) @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  transferDetails Json    @map("transfer_details")
+  otpHash        String   @map("otp_hash")
+  expiresAt      DateTime @map("expires_at")
+  attempts       Int      @default(0)
+  consumedAt     DateTime? @map("consumed_at")
+  createdAt      DateTime @default(now()) @map("created_at")
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([expiresAt])
+  @@map("transfer_otps")
+}
+
 model PasswordResetToken {
   id         String    @id @default(uuid()) @db.Uuid
   userId     String    @map("user_id") @db.Uuid
@@ -741,7 +770,14 @@ enum TransactionStatus {
   COMPLETED
   FAILED
   CANCELLED
+  REJECTED
+  EXPIRED
   REFUNDED
+}
+
+enum WithdrawalDecision {
+  APPROVED
+  REJECTED
 }
 
 enum TransactionProvider {

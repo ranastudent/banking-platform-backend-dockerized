@@ -14,7 +14,7 @@ import { prepareWithdrawal } from "../../transaction/services/withdrawal.service
 import type { AuthUser } from "../../types/auth";
 import { cleanupWithdrawalTestData } from "../helpers/withdrawal-test-cleanup";
 
-describe("13.10 Withdrawal Account Debit", () => {
+describe("13.10 Withdrawal Account Hold", () => {
   const createdUserIds: string[] = [];
   const createdAccountIds: string[] = [];
   const createdTransactionIds: string[] = [];
@@ -104,7 +104,7 @@ describe("13.10 Withdrawal Account Debit", () => {
     status: user.status,
   });
 
-  it("should debit only availableBalance", async () => {
+  it("should move funds from availableBalance to lockedBalance", async () => {
     const user = await createUser();
     const account = await createAccount(
       user.id,
@@ -140,7 +140,7 @@ describe("13.10 Withdrawal Account Debit", () => {
 
     expect(
       result.lockedBalance,
-    ).toBe("300");
+    ).toBe("550");
 
     const balanceAfter =
       await prisma.accountBalance.findUnique(
@@ -157,7 +157,7 @@ describe("13.10 Withdrawal Account Debit", () => {
 
     expect(
       balanceAfter?.lockedBalance.toString(),
-    ).toBe("300");
+    ).toBe("550");
   });
 
   it("should allow the balance to reach exactly zero", async () => {
@@ -206,6 +206,10 @@ describe("13.10 Withdrawal Account Debit", () => {
     expect(
       balanceAfter?.availableBalance.toString(),
     ).toBe("0");
+
+    expect(
+      balanceAfter?.lockedBalance.toString(),
+    ).toBe("1000");
   });
 
   it("should never create a negative available balance", async () => {

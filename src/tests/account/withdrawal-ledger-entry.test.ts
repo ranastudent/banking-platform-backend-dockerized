@@ -303,6 +303,6 @@ describe("13.12 Withdrawal Ledger Entry", () => {
 
     expect(
       balanceAfter?.lockedBalance.toString(),
-    ).toBe("500");
+    ).toBe("3000");
   });
 });

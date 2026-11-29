@@ -135,7 +135,7 @@ expect(
 
     expect(
       result.lockedBalance,
-    ).toBe("50");
+    ).toBe("350");
 
     /*
     * The BDT balance must not be accidentally used.

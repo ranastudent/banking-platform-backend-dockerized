@@ -6,7 +6,7 @@ The following environment variables are optional and have validated defaults:
 
 - `TRANSACTION_LIMIT_TIME_ZONE=Asia/Dhaka`
 - `DAILY_WITHDRAWAL_LIMIT=100000.00`
-- `DAILY_TRANSFER_LIMIT=100000.00`
+- `DAILY_TRANSFER_LIMIT=25000.00`
 - `TRANSFER_MAX_AMOUNT=50000.00`
 - `TRANSFER_MIN_AMOUNT=1.00`
 
@@ -38,3 +38,16 @@ npx vitest run src/tests/transfer
 npm run typecheck
 npm run test:run
 ```
+
+
+## Customer-level daily transfer limit update (2026-11-29)
+
+- The default daily transfer limit is `25000.00` BDT.
+- Transfer usage is scoped to the customer and aggregates outgoing transfers across all of the customer's accounts.
+- Non-BDT transfer amounts and existing usage are converted to BDT using the backend's active `ExchangeRate` records.
+- The daily business window uses `TRANSACTION_LIMIT_TIME_ZONE` (default `Asia/Dhaka`).
+- `PENDING`, `ON_HOLD`, `PROCESSING`, and `COMPLETED` internal/external transfers count toward daily usage.
+- The customer's `users` row is locked during calculation to serialize transfer limit checks across multiple accounts.
+- Missing FX rates fail closed.
+
+Important: This source update hard-enforces the limit by rejecting an over-limit transfer. The separate Email OTP and Admin Approval request/review/execution workflow is not yet wired into the transfer API in this package and must be implemented before treating the full requested policy as complete.

@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { getDailyLimitTransferApprovalQueue, decideDailyLimitTransferApproval } from "../controllers/transfer-approval.controller";
 import { authenticate } from "../../middleware/authenticate";
 import { authorize } from "../../middleware/authorize";
 import {
@@ -28,6 +29,21 @@ router.post(
   authenticate,
   authorize("ADMIN"),
   decideApprovalRequest,
+);
+
+
+router.get(
+  "/transfers/daily-limit",
+  authenticate,
+  authorize("ADMIN"),
+  getDailyLimitTransferApprovalQueue,
+);
+
+router.post(
+  "/transfers/:transactionId/decision",
+  authenticate,
+  authorize("ADMIN"),
+  decideDailyLimitTransferApproval,
 );
 
 export default router;

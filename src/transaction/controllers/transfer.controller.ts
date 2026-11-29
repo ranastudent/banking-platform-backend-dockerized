@@ -154,7 +154,8 @@ export const processTransfer = async (
   }
 
   const isHeld = "held" in result && result.held;
-  if (isHeld) {
+  const isApprovalRequired = "approvalRequired" in result && result.approvalRequired;
+  if (isHeld || isApprovalRequired) {
     logger.info("transfer.held_for_risk_review", {
       requestId: req.requestId,
       userId: req.user.id,
@@ -169,10 +170,12 @@ export const processTransfer = async (
     });
   }
 
-  const responseData = {
-    message: "Fund transfer completed successfully",
-    transaction: result.transaction,
-  };
+  const responseData = isApprovalRequired
+    ? { message: "Transfer submitted for admin approval; funds reserved.", transaction: result.transaction }
+    : {
+        message: "Fund transfer completed successfully",
+        transaction: result.transaction,
+      };
 
   /*
    * Do not call completeIdempotencyRecord() here.
@@ -181,10 +184,15 @@ export const processTransfer = async (
    * inside the financial Prisma transaction.
    */
 
-  res.status(isHeld ? 202 : 200).json({
+  res.status(isHeld || isApprovalRequired ? 202 : 200).json({
     success: true,
-    data: "held" in result && result.held
-      ? { message: "Transfer is on hold pending risk review. No money has been moved.", transaction: result.transaction, risk: result.risk }
+    data: isHeld
+      ? {
+    message:
+      "Transfer is on hold pending risk review. No money has been moved.",
+    transaction: result.transaction,
+    risk: "risk" in result ? result.risk : undefined,
+    }
       : responseData,
     requestId: req.requestId,
   });

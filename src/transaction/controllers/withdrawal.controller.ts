@@ -60,7 +60,7 @@ export const processWithdrawal = async (
 
   const responseData = {
     message:
-      "Withdrawal transaction created successfully",
+      "Withdrawal request created successfully; funds are on hold pending admin review",
 
     accountId:
       result.account.id,

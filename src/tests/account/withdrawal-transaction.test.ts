@@ -230,6 +230,11 @@ describe("13.11 Withdrawal Transaction Creation", () => {
     expect(
       result.transaction.provider,
     ).toBe("INTERNAL");
+
+    expect(result.transaction.expiresAt).toBeInstanceOf(Date);
+    expect(
+      result.transaction.expiresAt.getTime() - result.transaction.createdAt.getTime(),
+    ).toBeGreaterThanOrEqual(24 * 60 * 60 * 1000 - 1000);
   });
 
   it("should persist the transaction in the database", async () => {

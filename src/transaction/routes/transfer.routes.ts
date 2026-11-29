@@ -1,15 +1,12 @@
 import { Router } from "express";
-
 import { authenticate } from "../../middleware/authenticate";
 import { authorize } from "../../middleware/authorize";
-import { validate } from "../../middleware/validate";
 import { transferRateLimiter } from "../../middleware/rateLimiter";
 import {
-  requireIdempotencyKey,
-} from "../../middleware/idempotency.middleware";
-
-import { processTransfer } from "../controllers/transfer.controller";
-import { transferSchema } from "../schemas/transfer.schema";
+  requestTransferOtpController,
+  verifyTransferOtpController,
+} from "../controllers/transfer-otp.controller";
+import { cancelPendingTransferController } from "../controllers/transfer-cancel.controller";
 
 const router = Router();
 
@@ -17,10 +14,31 @@ router.post(
   "/",
   authenticate,
   transferRateLimiter,
-  authorize("CUSTOMER", "ADMIN"),
-  validate({ body: transferSchema }),
-  requireIdempotencyKey,
-  processTransfer,
+  authorize("CUSTOMER"),
+  requestTransferOtpController,
+);
+
+router.post(
+  "/otp/request",
+  authenticate,
+  transferRateLimiter,
+  authorize("CUSTOMER"),
+  requestTransferOtpController,
+);
+
+router.post(
+  "/:transactionId/cancel",
+  authenticate,
+  authorize("CUSTOMER"),
+  cancelPendingTransferController,
+);
+
+router.post(
+  "/otp/verify",
+  authenticate,
+  transferRateLimiter,
+  authorize("CUSTOMER"),
+  verifyTransferOtpController,
 );
 
 export default router;

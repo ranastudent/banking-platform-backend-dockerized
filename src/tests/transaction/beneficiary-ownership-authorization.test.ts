@@ -6,11 +6,13 @@ import jwt from "jsonwebtoken";
 import app from "../../app";
 import { prisma } from "../../config/prisma";
 import { env } from "../../config/env";
+import { getCustomerOwnedActiveInternalBeneficiary } from "../../transaction/policies/beneficiary.policy";
 
 const testPasswordHash =
   "$2b$10$7EqJtq98hPqEX7fNZaFWoOe3ZqX4M3H9l4z9B9j5c0B5l6VY6mL2a";
 
 const createdBeneficiaryIds: string[] = [];
+const createdAccountIds: string[] = [];
 const createdUserIds: string[] = [];
 
 const createCustomer = async (suffix: string) => {
@@ -31,14 +33,22 @@ const createCustomer = async (suffix: string) => {
 };
 
 const createBeneficiary = async (userId: string) => {
+  const account = await prisma.account.create({
+    data: {
+      userId,
+      accountNumber: `OWN${Date.now()}${Math.random().toString(36).slice(2, 8)}`,
+      accountType: "SAVINGS",
+      status: "ACTIVE",
+    },
+  });
+  createdAccountIds.push(account.id);
   const beneficiary = await prisma.beneficiary.create({
     data: {
       userId,
+      accountId: account.id,
       beneficiaryType: "INTERNAL",
       displayName: "Ownership Test Beneficiary",
-      accountReference: `ACC-${Date.now()}-${Math.random()
-        .toString(36)
-        .slice(2, 8)}`,
+      accountReference: account.accountNumber,
       provider: "INTERNAL",
       currencyCode: "BDT",
       status: "ACTIVE",
@@ -84,6 +94,11 @@ afterEach(async () => {
     createdBeneficiaryIds.length = 0;
   }
 
+  if (createdAccountIds.length > 0) {
+    await prisma.account.deleteMany({ where: { id: { in: createdAccountIds } } });
+    createdAccountIds.length = 0;
+  }
+
   if (createdUserIds.length > 0) {
     await prisma.user.deleteMany({
       where: {
@@ -98,6 +113,30 @@ afterEach(async () => {
 });
 
 describe("9.6.3 Beneficiary Ownership Authorization", () => {
+  it("only resolves an active internal beneficiary owned by the customer for the exact destination", async () => {
+    const customerA = await createCustomer("transfer-owner-a");
+    const customerB = await createCustomer("transfer-owner-b");
+    const beneficiaryB = await createBeneficiary(customerB.id);
+
+    await expect(
+      getCustomerOwnedActiveInternalBeneficiary({
+        beneficiaryId: beneficiaryB.id,
+        userId: customerA.id,
+        destinationAccountId: beneficiaryB.accountId!,
+        currencyCode: "BDT",
+      }),
+    ).rejects.toMatchObject({ statusCode: 403 });
+
+    await expect(
+      getCustomerOwnedActiveInternalBeneficiary({
+        beneficiaryId: beneficiaryB.id,
+        userId: customerB.id,
+        destinationAccountId: "00000000-0000-4000-8000-000000000001",
+        currencyCode: "BDT",
+      }),
+    ).rejects.toMatchObject({ statusCode: 403 });
+  });
+
   it("should allow CUSTOMER to access their own beneficiary", async () => {
     const customer = await createCustomer("own");
 

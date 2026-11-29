@@ -104,6 +104,8 @@ export const deleteBeneficiary = async (
     data: {
       id: params.beneficiaryId,
       deleted: true,
+      removed: true,
+      status: "INACTIVE",
     },
     requestId: req.requestId,
   });
@@ -114,18 +116,8 @@ export const getBeneficiary = async (
   res: Response,
 ): Promise<void> => {
   const user = requireAuthenticatedUser(req);
-  const beneficiaryId = req.params.beneficiaryId;
-
-  if (
-    typeof beneficiaryId !== "string" ||
-    beneficiaryId.trim() === ""
-  ) {
-    throw new AppError(
-      "Beneficiary ID is required",
-      400,
-      ErrorCode.BAD_REQUEST,
-    );
-  }
+  const params = req.validatedParams as BeneficiaryIdParams;
+  const beneficiaryId = params.beneficiaryId;
 
   const beneficiary = await authorizeBeneficiaryView(
     beneficiaryId,

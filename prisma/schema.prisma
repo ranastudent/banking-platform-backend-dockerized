@@ -304,6 +304,7 @@ model Account {
   anomalyResults          AnomalyDetectionResult[]
   fraudAlerts             FraudAlert[]
   depositRequests         DepositRequest[]
+  beneficiaryRecords      Beneficiary[]
 
   @@unique([id, userId])
   @@index([userId])
@@ -558,6 +559,7 @@ model ReserveMovement {
 model Beneficiary {
   id               String            @id @default(uuid()) @db.Uuid
   userId           String            @map("user_id") @db.Uuid
+  accountId         String?           @map("account_id") @db.Uuid
   beneficiaryType  BeneficiaryType   @map("beneficiary_type")
   displayName      String            @map("display_name")
   accountReference String            @map("account_reference")
@@ -566,9 +568,14 @@ model Beneficiary {
   status           BeneficiaryStatus @default(ACTIVE)
   createdAt        DateTime          @default(now()) @map("created_at")
   updatedAt        DateTime          @updatedAt @map("updated_at")
-  currency         Currency          @relation(fields: [currencyCode], references: [code])
-  user             User              @relation(fields: [userId], references: [id])
+  account          Account?           @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  currency         Currency           @relation(fields: [currencyCode], references: [code])
+  user             User               @relation(fields: [userId], references: [id])
 
+  // A customer may save a given internal account only once.
+  // Nullable accountId keeps existing external beneficiary records compatible.
+  @@unique([userId, accountId], map: "beneficiaries_user_account_unique")
+  @@index([accountId])
   @@index([currencyCode])
   @@index([userId, status])
   @@map("beneficiaries")

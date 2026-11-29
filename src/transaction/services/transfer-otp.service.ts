@@ -16,6 +16,7 @@ const normalizedDetails = (input: TransferInput) => ({
   receiverAccount: input.receiverAccount.trim(),
   amount: input.amount.trim(),
   currency: input.currency.toUpperCase(),
+  beneficiaryId: input.beneficiaryId ?? null,
 });
 
 export const requestTransferOtp = async (userId: string, input: TransferInput) => {
@@ -86,7 +87,8 @@ export const verifyTransferOtp = async (userId: string, input: TransferInput, ot
       saved.senderAccount !== details.senderAccount ||
       saved.receiverAccount !== details.receiverAccount ||
       saved.amount !== details.amount ||
-      saved.currency !== details.currency
+      saved.currency !== details.currency ||
+      (saved.beneficiaryId ?? null) !== details.beneficiaryId
     ) {
       throw new AppError("OTP does not match these transfer details. Request a new OTP for changed details.", 400, ErrorCode.VALIDATION_ERROR);
     }

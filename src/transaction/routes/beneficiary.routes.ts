@@ -60,6 +60,7 @@ router.get(
   "/:beneficiaryId",
   authenticate,
   authorize("CUSTOMER", "ADMIN", "AUDITOR"),
+  validate({ params: beneficiaryIdParamsSchema }),
   getBeneficiary,
 );
 

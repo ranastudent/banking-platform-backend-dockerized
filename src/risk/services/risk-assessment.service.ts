@@ -19,7 +19,7 @@ export const assessTransferRisk = async (input: {
     const hourAgo = new Date(now.getTime() - 60 * 60 * 1000);
     const [beneficiary, failedAttempts, recentTransfers, velocity] = await Promise.all([
       prisma.beneficiary.findFirst({
-        where: { userId, accountReference: receiverAccountNumber, status: "ACTIVE" },
+        where: { userId, accountId: receiverAccountId, beneficiaryType: "INTERNAL", status: "ACTIVE" },
         select: { id: true },
       }),
       prisma.transaction.count({

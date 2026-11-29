@@ -16,6 +16,7 @@ import { createDecisionExplanationWithClient } from "../../monitoring/services/d
 import { recordRiskAssessment } from "../../observability/metrics";
 import type { RiskAssessment } from "../../risk/risk.types";
 import { getTransferAuthorizedAccounts } from "../policies/transfer.policy";
+import { getCustomerOwnedActiveInternalBeneficiary } from "../policies/beneficiary.policy";
 import { assertTransferAmountWithinLimits } from "../policies/transaction-limits.policy";
 import { assertDailyTransferLimit } from "./transaction-limits.service";
 
@@ -365,6 +366,20 @@ export const prepareTransfer = async (
       404,
       ErrorCode.RESOURCE_NOT_FOUND,
     );
+  }
+
+  // If a saved beneficiary was selected, it must belong to this customer
+  // and resolve to the same active internal destination account.
+  if (input.beneficiaryId) {
+    if (user.role !== "CUSTOMER") {
+      throw new AppError("Beneficiary transfers are customer-only", 403, ErrorCode.FORBIDDEN);
+    }
+    await getCustomerOwnedActiveInternalBeneficiary({
+      beneficiaryId: input.beneficiaryId,
+      userId: user.id,
+      destinationAccountId: preflightReceiver.id,
+      currencyCode: input.currency,
+    });
   }
 
   /* Pre-transaction same-account validation */

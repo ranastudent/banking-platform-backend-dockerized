@@ -4,6 +4,29 @@ import { describe, expect, it } from "vitest";
 import { transferSchema } from "../../transaction/schemas/transfer.schema";
 
 describe("Transfer Request Schema", () => {
+  it("accepts an optional beneficiary ID for saved-recipient transfers", () => {
+    const result = transferSchema.safeParse({
+      senderAccount: "ACC-1001",
+      receiverAccount: "ACC-2002",
+      beneficiaryId: "7d46d7ed-cf1c-4906-9bab-4f9a13c77ed9",
+      amount: "2000",
+      currency: "BDT",
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it("rejects an invalid beneficiary ID", () => {
+    const result = transferSchema.safeParse({
+      senderAccount: "ACC-1001",
+      receiverAccount: "ACC-2002",
+      beneficiaryId: "not-a-uuid",
+      amount: "2000",
+      currency: "BDT",
+    });
+    expect(result.success).toBe(false);
+  });
+
+
   it("should accept a valid BDT transfer", () => {
     const result = transferSchema.safeParse({
       senderAccount: "ACC-1001",
@@ -15,7 +38,7 @@ describe("Transfer Request Schema", () => {
     expect(result.success).toBe(true);
 
     if (result.success) {
-      expect(result.data).toEqual({
+      expect(result.data).toMatchObject({
         senderAccount: "ACC-1001",
         receiverAccount: "ACC-2002",
         amount: "5000.00",

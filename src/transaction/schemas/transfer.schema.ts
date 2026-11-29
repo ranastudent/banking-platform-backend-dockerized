@@ -20,6 +20,10 @@ export const transferSchema = z
 
     receiverAccount: accountNumberSchema,
 
+    // Optional during backwards-compatible rollout. When supplied, the
+    // backend verifies ownership and that it resolves to receiverAccount.
+    beneficiaryId: z.string().uuid("Invalid beneficiary ID").optional(),
+
     amount: z
       .string()
       .trim()

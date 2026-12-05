@@ -1056,19 +1056,19 @@ export const prepareTransfer = async (
           "AFTER_TRANSACTION_CREATION",
         );
 
-        if (riskAssessment) {
-          await tx.riskAnalysis.create({
-            data: {
-              transactionId: transaction.id,
-              riskScore: riskAssessment.score,
-              riskLevel: riskAssessment.level,
-              decision: riskAssessment.decision,
-              reviewStatus: "NOT_REQUIRED",
-              reasons: riskAssessment.reasons as unknown as Prisma.InputJsonValue,
-              engineVersion: riskAssessment.engineVersion,
-            },
-          });
-        }
+        const riskAnalysisRecord = riskAssessment
+          ? await tx.riskAnalysis.create({
+              data: {
+                transactionId: transaction.id,
+                riskScore: riskAssessment.score,
+                riskLevel: riskAssessment.level,
+                decision: riskAssessment.decision,
+                reviewStatus: "NOT_REQUIRED",
+                reasons: riskAssessment.reasons as unknown as Prisma.InputJsonValue,
+                engineVersion: riskAssessment.engineVersion,
+              },
+            })
+          : null;
 
         /* 9. Ledger entries */
 
@@ -1159,6 +1159,20 @@ export const prepareTransfer = async (
         throwIfTransferTestFailure(
           "AFTER_SECOND_LEDGER_ENTRY",
         );
+
+        // Persist the non-HOLD Risk Engine decision atomically with the
+        // completed transfer, risk analysis and ledger postings.
+        if (riskAssessment && riskAnalysisRecord) {
+          await createDecisionExplanationWithClient(tx, {
+            transactionId: transaction.id,
+            customerId: sender.user_id,
+            phase: "PHASE32",
+            source: "PHASE32_RISK_ENGINE",
+            decision: "APPROVED",
+            riskAnalysisId: riskAnalysisRecord.id,
+            reasons: riskAssessment.reasons,
+          });
+        }
 
         /* 10. Transaction legs */
 
@@ -1349,6 +1363,28 @@ export const prepareTransfer = async (
           const heldRisk = await tx.riskAnalysis.update({
             where: { transactionId: riskApproval.heldTransactionId },
             data: { reviewStatus: "APPROVED" },
+          });
+          const executedRisk = await tx.riskAnalysis.create({
+            data: {
+              transactionId: transaction.id,
+              riskScore: heldRisk.riskScore,
+              riskLevel: heldRisk.riskLevel,
+              decision: "HOLD",
+              reviewStatus: "APPROVED",
+              reasons: heldRisk.reasons as Prisma.InputJsonValue,
+              engineVersion: heldRisk.engineVersion,
+            },
+          });
+          await createDecisionExplanationWithClient(tx, {
+            transactionId: transaction.id,
+            customerId: sender.user_id,
+            phase: "PHASE32",
+            source: "MANUAL_REVIEW",
+            decision: "APPROVED",
+            riskAnalysisId: executedRisk.id,
+            reasons: heldRisk.reasons,
+            actorType: "ADMIN",
+            actorId: riskApproval.reviewerId,
           });
           const phase32Alert = await tx.fraudAlert.findFirst({
             where: { transactionId: riskApproval.heldTransactionId, source: "PHASE32_RULE" },

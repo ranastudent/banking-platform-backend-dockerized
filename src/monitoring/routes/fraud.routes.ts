@@ -3,7 +3,7 @@ import { authenticate } from "../../middleware/authenticate";
 import { authorize } from "../../middleware/authorize";
 import { listAlerts, updateAlert, createCase, listCases, addCaseNote, addCaseEvidence, assignCase, updateCase, dashboard } from "../controllers/fraud.controller";
 const router = Router();
-router.use(authenticate, authorize("ADMIN"));
+router.use(authenticate, authorize("ADMIN", "RISK_ANALYST"));
 router.get("/alerts", listAlerts);
 router.patch("/alerts/:alertId", updateAlert);
 router.post("/alerts/:alertId/cases", createCase);

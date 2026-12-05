@@ -34,6 +34,8 @@ import riskReviewRoutes from "../risk/routes/risk-review.routes";
 import monitoringRoutes from "../monitoring/routes/monitoring.routes";
 import fraudRoutes from "../monitoring/routes/fraud.routes";
 import customerDecisionRoutes from "../monitoring/routes/customer-decision.routes";
+import decisionAppealAdminRoutes from "../monitoring/routes/decision-appeal-admin.routes";
+import securityIncidentAdminRoutes from "../monitoring/routes/security-incident-admin.routes";
 import fraudModelRoutes from "../monitoring/routes/ml-model.routes";
 import customerFxRoutes from "../transaction/routes/customer-fx.routes";
 import adminTreasuryFxRoutes from "../admin/routes/treasury-fx.routes";
@@ -80,6 +82,8 @@ router.use("/notifications", notificationRoutes);
 router.use("/admin/risk-reviews", riskReviewRoutes);
 router.use("/admin/monitoring", monitoringRoutes);
 router.use("/admin/fraud", fraudRoutes);
+router.use("/admin/decision-appeals", decisionAppealAdminRoutes);
+router.use("/admin/security-incidents", securityIncidentAdminRoutes);
 router.use("/admin/fraud-models", fraudModelRoutes);
 router.use("/customer/decision-explanations", customerDecisionRoutes);
 

@@ -14,6 +14,7 @@ import { assertTransferAmountWithinLimits } from "../policies/transaction-limits
 import { assertDailyTransferLimit } from "./transaction-limits.service";
 import { assessTransferRisk } from "../../risk/services/risk-assessment.service";
 import { recordRiskAssessment } from "../../observability/metrics";
+import { createDecisionExplanationWithClient } from "../../monitoring/services/decision-explanation.service";
 
 type LockedExternalBalance = {
   id: string;
@@ -165,6 +166,19 @@ const finalizeExternalPayout = async (input: {
     },
   });
 
+  const riskRecord = await tx.riskAnalysis.findUnique({ where: { transactionId: transaction.id }, select: { id: true, reasons: true } });
+  if (riskRecord) {
+    await createDecisionExplanationWithClient(tx, {
+      transactionId: transaction.id,
+      customerId: String((transaction.metadata as Record<string, unknown> | null)?.requestedByUserId ?? ""),
+      phase: "SHARED",
+      source: "TRANSACTION_VALIDATION",
+      decision: input.status === "SUCCESS" ? "APPROVED" : "REJECTED",
+      riskAnalysisId: riskRecord.id,
+      reasons: riskRecord.reasons,
+    });
+  }
+
   await writeAuditLog({
     userId: transaction.metadata && typeof transaction.metadata === "object" &&
       typeof (transaction.metadata as Record<string, unknown>).requestedByUserId === "string"
@@ -252,10 +266,6 @@ export const prepareExternalBeneficiaryTransfer = async (
     beneficiary.accountReference,
     input.currency,
   );
-  // Resolve the adapter before reserving money. Missing production integrations
-  // fail closed without changing balances.
-  const adapter = getExternalTransferProviderAdapter(beneficiary.provider);
-
   const riskTransferInput = {
     senderAccount: source.accountNumber,
     receiverAccount: `EXTERNAL:${beneficiary.id}`,
@@ -272,17 +282,111 @@ export const prepareExternalBeneficiaryTransfer = async (
   });
   recordRiskAssessment(risk.decision);
   if (risk.decision === "HOLD") {
-    await writeAuditLog({
-      userId: user.id,
-      action: "EXTERNAL_TRANSFER_BLOCKED_BY_RISK",
-      resource: "BENEFICIARY",
-      resourceId: beneficiary.id,
-      description: "External transfer was blocked before funds were reserved because the risk engine requested manual review.",
-      ...auditContext,
-      metadata: { provider: beneficiary.provider, riskScore: risk.score, reasons: risk.reasons, amount: amount.toString(), currencyCode: currency.code },
+    const held = await prisma.$transaction(async (tx) => {
+      const created = await tx.transaction.create({
+        data: {
+          reference: `EXT-HOLD-${randomUUID()}`,
+          type: "EXTERNAL_TRANSFER",
+          status: "ON_HOLD",
+          amount,
+          currencyCode: currency.code,
+          sourceAccountId: source.id,
+          provider: transactionProvider,
+          metadata: {
+            operation: "EXTERNAL_BENEFICIARY_TRANSFER",
+            requestedByUserId: user.id,
+            beneficiaryId: beneficiary.id,
+            provider: beneficiary.provider,
+            recipientMasked: maskRecipient(accountReference),
+            riskHold: true,
+            fundsReserved: false,
+            idempotencyRecordId,
+          },
+        },
+      });
+      const riskRecord = await tx.riskAnalysis.create({
+        data: {
+          transactionId: created.id,
+          riskScore: risk.score,
+          riskLevel: risk.level,
+          decision: risk.decision,
+          reviewStatus: "PENDING",
+          reasons: risk.reasons as unknown as Prisma.InputJsonValue,
+          engineVersion: risk.engineVersion,
+        },
+      });
+      const alert = await tx.fraudAlert.create({
+        data: {
+          dedupeKey: `phase32-external-risk:${created.id}`,
+          transactionId: created.id,
+          accountId: source.id,
+          userId: user.id,
+          source: "PHASE32_RULE",
+          severity: "HIGH",
+          status: "OPEN",
+          riskScore: risk.score,
+          title: "External transfer held for security review",
+          description: "An external transfer was placed on hold before funds were reserved.",
+          evidence: {
+            riskAnalysisId: riskRecord.id,
+            engineVersion: risk.engineVersion,
+            internalReasons: risk.reasons as unknown as Prisma.InputJsonValue,
+          },
+        },
+      });
+      await tx.fraudAlertAudit.create({
+        data: { fraudAlertId: alert.id, action: "ALERT_CREATED", toStatus: "OPEN", comment: "Created from an external transfer preventive risk hold." },
+      });
+      await createDecisionExplanationWithClient(tx, {
+        transactionId: created.id,
+        customerId: user.id,
+        phase: "PHASE32",
+        source: "PHASE32_RISK_ENGINE",
+        decision: "ON_HOLD",
+        riskAnalysisId: riskRecord.id,
+        fraudAlertId: alert.id,
+        reasons: risk.reasons,
+      });
+      await writeAuditLog({
+        userId: user.id,
+        action: "EXTERNAL_TRANSFER_HELD_FOR_RISK_REVIEW",
+        resource: "TRANSACTION",
+        resourceId: created.id,
+        description: "External transfer was persisted for manual review before funds were reserved.",
+        ...auditContext,
+        metadata: { beneficiaryId: beneficiary.id, provider: beneficiary.provider, riskScore: risk.score, amount: amount.toString(), currencyCode: currency.code },
+      }, tx);
+      const completion = await tx.idempotencyRecord.updateMany({
+        where: { id: idempotencyRecordId, userId: user.id, responseStatus: null },
+        data: {
+          responseStatus: 202,
+          responseBody: {
+            message: "External transfer is on hold pending security review. No funds were reserved or moved.",
+            transaction: toSafeTransaction(created),
+          },
+        },
+      });
+      if (completion.count !== 1) throw new AppError("Unable to complete external transfer idempotency record", 409, ErrorCode.CONFLICT);
+      await tx.outboxEvent.create({
+        data: {
+          eventType: "NOTIFICATION_REQUESTED",
+          payload: {
+            userId: user.id, notificationType: "SECURITY_ALERT",
+            title: "External transfer under review",
+            message: "Your external transfer is under security review. No funds were reserved or moved.",
+            metadata: { transactionId: created.id, reference: created.reference },
+          },
+        },
+      });
+      return created;
     });
-    throw new AppError("External transfer requires manual security review. No funds were moved.", 409, ErrorCode.CONFLICT);
+    return { transaction: toSafeTransaction(held), status: "ON_HOLD" as const, simulated: false };
   }
+
+  // Resolve the payout adapter only after a preventive HOLD has been
+  // persisted. Missing production integrations still fail closed before any
+  // funds are reserved.
+  const adapter = getExternalTransferProviderAdapter(beneficiary.provider);
 
   const transaction = await prisma.$transaction(async (tx) => {
     const beneficiaryRows = await tx.$queryRaw<Array<{
@@ -382,6 +486,18 @@ export const prepareExternalBeneficiaryTransfer = async (
       },
     });
 
+    const riskAnalysisRecord = await tx.riskAnalysis.create({
+      data: {
+        transactionId: created.id,
+        riskScore: risk.score,
+        riskLevel: risk.level,
+        decision: risk.decision,
+        reviewStatus: "NOT_REQUIRED",
+        reasons: risk.reasons as unknown as Prisma.InputJsonValue,
+        engineVersion: risk.engineVersion,
+      },
+    });
+
     await tx.externalProviderTransaction.create({
       data: {
         transactionId: created.id,
@@ -415,6 +531,16 @@ export const prepareExternalBeneficiaryTransfer = async (
         entryType: "DEBIT",
         amount,
       },
+    });
+
+    await createDecisionExplanationWithClient(tx, {
+      transactionId: created.id,
+      customerId: user.id,
+      phase: "PHASE32",
+      source: "PHASE32_RISK_ENGINE",
+      decision: "APPROVED",
+      riskAnalysisId: riskAnalysisRecord.id,
+      reasons: risk.reasons,
     });
 
     await writeAuditLog({
@@ -501,8 +627,14 @@ export const getExternalBeneficiaryTransferStatus = async (
     },
     include: { externalProviderTransaction: true },
   });
-  if (!transaction || !transaction.externalProviderTransaction) {
+  if (!transaction) {
     throw new AppError("External transfer not found", 404, ErrorCode.RESOURCE_NOT_FOUND);
+  }
+  // Preventive risk holds intentionally have no provider payout record and no
+  // funds reservation. Return their persisted state without provider lookup.
+  if (!transaction.externalProviderTransaction) {
+    if (transaction.status === "ON_HOLD" || transaction.status === "CANCELLED") return toSafeTransaction(transaction);
+    throw new AppError("External transfer provider record not found", 404, ErrorCode.RESOURCE_NOT_FOUND);
   }
   if (transaction.status === "COMPLETED" || transaction.status === "FAILED") {
     return toSafeTransaction(transaction);

@@ -58,13 +58,16 @@ export const verifyExternalBeneficiaryTransferOtpController = async (
       userAgent: req.get("user-agent") ?? undefined,
     });
     const processing = result.status === "PROCESSING";
+    const onHold = result.status === "ON_HOLD";
     const failed = result.status === "FAILED";
-    res.status(processing ? 202 : 200).json({
+    res.status(processing || onHold ? 202 : 200).json({
       success: !failed,
       data: {
-        message: processing
-          ? "External transfer is processing; reserved funds remain locked pending provider confirmation."
-          : failed
+        message: onHold
+          ? "External transfer is on hold pending security review. No funds were reserved or moved."
+          : processing
+            ? "External transfer is processing; reserved funds remain locked pending provider confirmation."
+            : failed
             ? "External transfer failed; reserved funds were released."
             : "External transfer completed successfully.",
         transaction: result.transaction,

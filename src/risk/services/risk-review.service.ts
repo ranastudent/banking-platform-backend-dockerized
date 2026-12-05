@@ -24,8 +24,8 @@ export const listPendingRiskReviews = async (page: number, limit: number) => {
         decision: true, reviewStatus: true, reasons: true, analyzedAt: true,
         transaction: {
           select: {
-            id: true, reference: true, status: true, amount: true, currencyCode: true,
-            createdAt: true,
+            id: true, reference: true, type: true, status: true, amount: true, currencyCode: true,
+            provider: true, metadata: true, createdAt: true,
             sourceAccount: { select: { id: true, accountNumber: true, userId: true } },
             destinationAccount: { select: { id: true, accountNumber: true } },
           },
@@ -43,17 +43,63 @@ export const getRiskReviewById = async (riskAnalysisId: string) => {
     include: {
       transaction: {
         select: {
-          id: true, reference: true, status: true, amount: true, currencyCode: true,
+          id: true, reference: true, type: true, status: true, amount: true, currencyCode: true,
           metadata: true, createdAt: true,
           sourceAccount: { select: { id: true, accountNumber: true, userId: true } },
           destinationAccount: { select: { id: true, accountNumber: true } },
+          monitoringEvents: { orderBy: { createdAt: "desc" }, take: 10, select: { id: true, eventType: true, status: true, source: true, occurredAt: true, payload: true } },
+          anomalyResults: { orderBy: { createdAt: "desc" }, take: 20 },
+          fraudPredictions: { orderBy: { createdAt: "desc" }, take: 10 },
+          fraudAlerts: { orderBy: { createdAt: "desc" }, take: 20 },
         },
       },
       reviews: { orderBy: { createdAt: "desc" }, include: { reviewer: { select: { id: true, name: true, email: true, role: true } } } },
+      decisionExplanations: { orderBy: { decisionVersion: "desc" }, select: { publicReference: true, decision: true, securityStatus: true, decisionVersion: true, createdAt: true } },
     },
   });
   if (!item) throw new AppError("Risk assessment not found", 404, ErrorCode.RESOURCE_NOT_FOUND);
-  return item;
+
+  // Existing beneficiary records support a limited shared-recipient link view.
+  // Device-level graph analysis is not available in this schema yet.
+  const tx = item.transaction as any;
+  let linkedEntities: Record<string, unknown> = { sharedRecipientCustomerCount: 0, source: "BENEFICIARY_RECORDS" };
+  const metadata = tx?.metadata && typeof tx.metadata === "object" ? tx.metadata as Record<string, unknown> : {};
+  if (typeof metadata.beneficiaryId === "string") {
+    const beneficiary = await prisma.beneficiary.findUnique({
+      where: { id: metadata.beneficiaryId },
+      select: { provider: true, accountReference: true, userId: true },
+    });
+    if (beneficiary?.provider) {
+      const linked = await prisma.beneficiary.findMany({
+        where: {
+          provider: beneficiary.provider,
+          accountReference: beneficiary.accountReference,
+          status: "ACTIVE",
+          userId: { not: beneficiary.userId },
+        },
+        distinct: ["userId"],
+        select: { userId: true },
+        take: 100,
+      });
+      linkedEntities = {
+        sharedRecipientCustomerCount: linked.length,
+        recipientMasked: `****${beneficiary.accountReference.slice(-4)}`,
+        provider: beneficiary.provider,
+        source: "EXTERNAL_BENEFICIARY_RECORDS",
+      };
+    }
+  } else if (tx?.destinationAccount?.id) {
+    const linked = await prisma.beneficiary.findMany({
+      where: { accountId: tx.destinationAccount.id, status: "ACTIVE", userId: { not: tx.sourceAccount?.userId ?? "" } },
+      distinct: ["userId"], select: { userId: true }, take: 100,
+    });
+    linkedEntities = {
+      sharedRecipientCustomerCount: linked.length,
+      recipientMasked: `****${String(tx.destinationAccount.accountNumber).slice(-4)}`,
+      source: "INTERNAL_BENEFICIARY_RECORDS",
+    };
+  }
+  return { ...item, linkedEntities, deviceContextAvailable: false };
 };
 
 export const decideRiskReview = async (
@@ -81,6 +127,83 @@ export const decideRiskReview = async (
   }
   const sourceAccount = risk.transaction.sourceAccount;
   const destinationAccount = risk.transaction.destinationAccount;
+
+  // External transfers are not executed by the internal-transfer approval
+  // path. An analyst may clear the security review, but the customer must
+  // submit a fresh request and complete OTP again before any payout/reserve.
+  if (risk.transaction.type === "EXTERNAL_TRANSFER") {
+    if (!sourceAccount) throw new AppError("External transfer owner could not be resolved", 409, ErrorCode.CONFLICT);
+    const externalReview = await prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<Array<{ status: string }>>`
+        SELECT status FROM transactions WHERE id = ${risk.transactionId}::uuid FOR UPDATE
+      `;
+      if (!rows[0] || rows[0].status !== "ON_HOLD") {
+        throw new AppError("External transfer is no longer pending review", 409, ErrorCode.CONFLICT);
+      }
+      await tx.transaction.update({ where: { id: risk.transactionId }, data: { status: "CANCELLED" } });
+      await tx.riskAnalysis.update({
+        where: { id: riskAnalysisId },
+        data: { reviewStatus: input.decision === "APPROVED" ? "APPROVED" : "REJECTED" },
+      });
+      const phase32Alert = await tx.fraudAlert.findFirst({ where: { transactionId: risk.transactionId, source: "PHASE32_RULE" } });
+      if (phase32Alert && phase32Alert.status !== "RESOLVED" && phase32Alert.status !== "FALSE_POSITIVE") {
+        const nextStatus = input.decision === "APPROVED" ? "FALSE_POSITIVE" : "INVESTIGATING";
+        await tx.fraudAlert.update({ where: { id: phase32Alert.id }, data: { status: nextStatus, resolvedAt: input.decision === "APPROVED" ? new Date() : null, acknowledgedAt: new Date() } });
+        await tx.fraudAlertAudit.create({
+          data: {
+            fraudAlertId: phase32Alert.id, actorId: adminUserId, action: "STATUS_CHANGED",
+            fromStatus: phase32Alert.status, toStatus: nextStatus,
+            comment: input.comment ?? (input.decision === "APPROVED" ? "External transfer cleared after review; customer must re-initiate with OTP." : "External transfer rejected after review."),
+          },
+        });
+      }
+      await createDecisionExplanationWithClient(tx, {
+        transactionId: risk.transactionId,
+        customerId: sourceAccount.userId,
+        phase: "PHASE32",
+        source: "MANUAL_REVIEW",
+        decision: input.decision === "APPROVED" ? "CANCELLED" : "REJECTED",
+        riskAnalysisId,
+        ...(phase32Alert ? { fraudAlertId: phase32Alert.id } : {}),
+        actorType: "ADMIN",
+        actorId: adminUserId,
+      });
+      const review = await tx.riskReview.create({
+        data: {
+          riskAnalysisId, reviewerId: adminUserId, decision: input.decision,
+          ...(input.comment !== undefined ? { comment: input.comment } : {}),
+          ...(requestId !== undefined ? { requestId } : {}),
+        },
+      });
+      await writeAuditLog({
+        userId: adminUserId,
+        action: input.decision === "APPROVED" ? "EXTERNAL_RISK_REVIEW_CLEARED" : "EXTERNAL_RISK_REVIEW_REJECTED",
+        resource: "TRANSACTION", resourceId: risk.transactionId,
+        description: input.decision === "APPROVED"
+          ? `External transfer ${risk.transaction.reference} was cleared for customer re-initiation; no payout was executed.`
+          : `External transfer ${risk.transaction.reference} was rejected after manual review.`,
+        requestId, ipAddress, userAgent,
+        metadata: { riskAnalysisId, comment: input.comment ?? null, fundsReserved: false },
+      }, tx);
+      await tx.outboxEvent.create({
+        data: {
+          eventType: "NOTIFICATION_REQUESTED",
+          payload: {
+            userId: sourceAccount.userId, notificationType: "SECURITY_ALERT",
+            title: input.decision === "APPROVED" ? "Security review completed" : "External transfer rejected",
+            message: input.decision === "APPROVED"
+              ? "Your external transfer request was cleared after review, but the original request is closed. Submit a new transfer request and complete OTP verification to proceed. No funds were reserved."
+              : "Your external transfer request was rejected after security review. No funds were reserved or moved.",
+            metadata: { transactionId: risk.transactionId, reference: risk.transaction.reference },
+          },
+        },
+      });
+      return review;
+    });
+    recordRiskReview(input.decision);
+    return { decision: input.decision, review: externalReview, transactionId: risk.transactionId, reinitiationRequired: input.decision === "APPROVED", fundsReserved: false };
+  }
+
   if (!sourceAccount || !destinationAccount) {
     throw new AppError("Held transfer account data is incomplete", 409, ErrorCode.CONFLICT);
   }

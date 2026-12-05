@@ -1,0 +1,10 @@
+import { Router } from "express";
+import { authenticate } from "../../middleware/authenticate";
+import { authorize } from "../../middleware/authorize";
+import { listDecisionAppeals, getDecisionAppeal, reviewDecisionAppeal } from "../controllers/decision-appeal-admin.controller";
+const router = Router();
+router.use(authenticate, authorize("ADMIN", "RISK_ANALYST"));
+router.get("/", listDecisionAppeals);
+router.get("/:appealId", getDecisionAppeal);
+router.post("/:appealId/review", reviewDecisionAppeal);
+export default router;

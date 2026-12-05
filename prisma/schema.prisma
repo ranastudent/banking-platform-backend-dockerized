@@ -273,6 +273,11 @@ model User {
   fraudCaseAudits          FraudCaseAudit[]
   fraudCaseAlertsLinked    FraudCaseAlert[]         @relation("FraudCaseAlertLinker")
   fraudAlerts              FraudAlert[]
+  decisionAppealsReviewed  DecisionAppeal[] @relation("DecisionAppealReviewer")
+  decisionAppealsCreated   DecisionAppeal[] @relation("DecisionAppealCustomer")
+  decisionConfirmations    DecisionCustomerConfirmation[]
+  decisionTimeline         TransactionDecisionTimeline[]
+  securityIncidents        CustomerSecurityIncident[]
 
   transactionDecisionExplanations TransactionDecisionExplanation[]
   depositRequests                 DepositRequest[]
@@ -431,6 +436,8 @@ model Transaction {
   sourceAccount               Account?                     @relation("TransactionSourceAccount", fields: [sourceAccountId], references: [id])
 
   decisionExplanations TransactionDecisionExplanation[]
+  decisionTimeline TransactionDecisionTimeline[]
+  securityIncidents CustomerSecurityIncident[]
   depositRequest       DepositRequest?
   journalEntries       JournalEntry[]
 
@@ -1492,6 +1499,10 @@ model TransactionDecisionExplanation {
   publicReference String @unique @map("public_reference")
   locale          String @default("en")
 
+  customerReasons Json @default("[]") @map("customer_reasons")
+  messageVersion  Int  @default(1) @map("message_version")
+  securityStatus  String @default("INFORMATIONAL") @map("security_status")
+
   decisionAt DateTime @default(now()) @map("decision_at")
   createdAt  DateTime @default(now()) @map("created_at")
   updatedAt  DateTime @updatedAt @map("updated_at")
@@ -1505,14 +1516,116 @@ model TransactionDecisionExplanation {
   monitoringEvent MonitoringEvent? @relation(fields: [monitoringEventId], references: [id], onDelete: SetNull)
 
   fraudAlert FraudAlert? @relation(fields: [fraudAlertId], references: [id], onDelete: SetNull)
+  timelineEvents TransactionDecisionTimeline[]
+  appeals DecisionAppeal[]
+  confirmations DecisionCustomerConfirmation[]
+  securityIncidents CustomerSecurityIncident[]
 
   @@unique([transactionId, decisionVersion])
   @@index([customerId, createdAt])
   @@index([transactionId, status])
   @@index([decision, createdAt])
+  @@index([securityStatus, createdAt])
   @@index([phase, createdAt])
   @@index([source, createdAt])
   @@map("transaction_decision_explanations")
+}
+
+
+enum DecisionAppealStatus {
+  SUBMITTED
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+  CLOSED
+}
+
+enum CustomerDecisionConfirmationType {
+  INITIATED
+  NOT_INITIATED
+}
+
+model TransactionDecisionTimeline {
+  id                    String   @id @default(uuid()) @db.Uuid
+  transactionId         String   @map("transaction_id") @db.Uuid
+  customerId            String   @map("customer_id") @db.Uuid
+  decisionExplanationId String?  @map("decision_explanation_id") @db.Uuid
+  eventType             String   @map("event_type")
+  publicTitle           String   @map("public_title")
+  publicMessage         String   @map("public_message")
+  internalDetails       Json?    @map("internal_details")
+  actorType             String   @default("SYSTEM") @map("actor_type")
+  actorId               String?  @map("actor_id") @db.Uuid
+  occurredAt            DateTime @default(now()) @map("occurred_at")
+  createdAt             DateTime @default(now()) @map("created_at")
+
+  transaction Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  customer User @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  decisionExplanation TransactionDecisionExplanation? @relation(fields: [decisionExplanationId], references: [id], onDelete: SetNull)
+
+  @@index([customerId, occurredAt])
+  @@index([transactionId, occurredAt])
+  @@index([decisionExplanationId])
+  @@map("transaction_decision_timelines")
+}
+
+model DecisionCustomerConfirmation {
+  id                    String @id @default(uuid()) @db.Uuid
+  customerId            String @map("customer_id") @db.Uuid
+  decisionExplanationId String @map("decision_explanation_id") @db.Uuid
+  confirmation          CustomerDecisionConfirmationType
+  assertionNote         String? @map("assertion_note")
+  createdAt             DateTime @default(now()) @map("created_at")
+
+  customer User @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  decisionExplanation TransactionDecisionExplanation @relation(fields: [decisionExplanationId], references: [id], onDelete: Cascade)
+  @@unique([customerId, decisionExplanationId])
+  @@index([customerId, createdAt])
+  @@map("decision_customer_confirmations")
+}
+
+model CustomerSecurityIncident {
+  id                    String @id @default(uuid()) @db.Uuid
+  customerId            String @map("customer_id") @db.Uuid
+  transactionId         String @map("transaction_id") @db.Uuid
+  decisionExplanationId String @map("decision_explanation_id") @db.Uuid
+  incidentReference     String @unique @map("incident_reference")
+  status                String @default("OPEN")
+  description           String?
+  internalNotes         String? @map("internal_notes")
+  createdAt             DateTime @default(now()) @map("created_at")
+  resolvedAt            DateTime? @map("resolved_at")
+
+  customer User @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  transaction Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  decisionExplanation TransactionDecisionExplanation @relation(fields: [decisionExplanationId], references: [id], onDelete: Cascade)
+  @@index([customerId, createdAt])
+  @@index([status, createdAt])
+  @@map("customer_security_incidents")
+}
+
+model DecisionAppeal {
+  id                    String @id @default(uuid()) @db.Uuid
+  customerId            String @map("customer_id") @db.Uuid
+  decisionExplanationId String @map("decision_explanation_id") @db.Uuid
+  reason                String
+  description           String?
+  status                DecisionAppealStatus @default(SUBMITTED)
+  caseReference         String @unique @map("case_reference")
+  reviewedById          String? @map("reviewed_by_id") @db.Uuid
+  reviewerComment       String? @map("reviewer_comment")
+  reviewedAt            DateTime? @map("reviewed_at")
+  createdAt             DateTime @default(now()) @map("created_at")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  customer User @relation("DecisionAppealCustomer", fields: [customerId], references: [id], onDelete: Cascade)
+  decisionExplanation TransactionDecisionExplanation @relation(fields: [decisionExplanationId], references: [id], onDelete: Cascade)
+  reviewer User? @relation("DecisionAppealReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@unique([customerId, decisionExplanationId])
+  @@index([status, createdAt])
+  @@index([customerId, createdAt])
+  @@map("decision_appeals")
 }
 
 model PendingRegistration {

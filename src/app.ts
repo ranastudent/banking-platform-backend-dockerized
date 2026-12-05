@@ -16,9 +16,11 @@ import routes from "./routes";
 import { openApiSpec, swaggerUiMiddleware } from "./docs/swagger";
 import { metricsHandler } from "./observability/metrics";
 import { registerConfiguredDepositAdapters } from "./deposits/providers/register-configured";
+import { registerConfiguredExternalTransferAdapters } from "./transaction/providers/register-external-transfer";
 
 
 registerConfiguredDepositAdapters();
+registerConfiguredExternalTransferAdapters();
 
 const app = express();
 

@@ -6,6 +6,8 @@ import { generateOtp } from "../../auth/utils/otp";
 import { hashOtp, compareOtp } from "../../auth/utils/otpHash";
 import { sendEmail } from "../../utils/mailer";
 import type { TransferInput } from "../schemas/transfer.schema";
+import type { ExternalBeneficiaryTransferInput } from "../schemas/beneficiary.schema";
+import { normalizeExternalBeneficiaryReference, isExternalBeneficiaryVerificationAllowedInCurrentMode } from "./beneficiary-provider.validation";
 
 const OTP_TTL_MS = 5 * 60 * 1000;
 const RESEND_COOLDOWN_MS = 60 * 1000;
@@ -108,4 +110,66 @@ export const verifyTransferOtp = async (userId: string, input: TransferInput, ot
   });
   if (!verified) throw new AppError("Incorrect OTP", 400, ErrorCode.VALIDATION_ERROR);
   return { verified: true };
+};
+
+
+const toOtpTransferInput = (input: ExternalBeneficiaryTransferInput): TransferInput => ({
+  senderAccount: input.senderAccount,
+  receiverAccount: `EXTERNAL:${input.beneficiaryId}`,
+  beneficiaryId: input.beneficiaryId,
+  amount: input.amount,
+  currency: input.currency,
+});
+
+const assertExternalBeneficiaryOtpReady = async (
+  userId: string,
+  input: ExternalBeneficiaryTransferInput,
+): Promise<void> => {
+  const [source, beneficiary, currency] = await Promise.all([
+    prisma.account.findFirst({
+      where: { accountNumber: input.senderAccount, userId, status: "ACTIVE", user: { is: { status: "ACTIVE" } } },
+      select: { id: true },
+    }),
+    prisma.beneficiary.findFirst({
+      where: { id: input.beneficiaryId, userId, beneficiaryType: "EXTERNAL", status: "ACTIVE" },
+      select: {
+        id: true, provider: true, accountReference: true, currencyCode: true,
+        verificationStatus: true, verificationMetadata: true,
+      },
+    }),
+    prisma.currency.findFirst({
+      where: { code: input.currency, isActive: true },
+      select: { code: true },
+    }),
+  ]);
+
+  if (!source) throw new AppError("Active source account not found or not owned by you", 404, ErrorCode.RESOURCE_NOT_FOUND);
+  if (!beneficiary || !beneficiary.provider || beneficiary.provider === "INTERNAL") {
+    throw new AppError("Active external beneficiary not found", 404, ErrorCode.RESOURCE_NOT_FOUND);
+  }
+  if (beneficiary.currencyCode !== input.currency) {
+    throw new AppError("Transfer currency does not match the saved beneficiary currency", 409, ErrorCode.CONFLICT);
+  }
+  if (!currency) throw new AppError("Currency not found or inactive", 404, ErrorCode.RESOURCE_NOT_FOUND);
+  normalizeExternalBeneficiaryReference(beneficiary.provider, beneficiary.accountReference, input.currency);
+  if (!isExternalBeneficiaryVerificationAllowedInCurrentMode(beneficiary.verificationStatus, beneficiary.verificationMetadata)) {
+    throw new AppError("Recipient must be verified before an external transfer can be requested", 409, ErrorCode.CONFLICT);
+  }
+};
+
+export const requestExternalBeneficiaryTransferOtp = async (
+  userId: string,
+  input: ExternalBeneficiaryTransferInput,
+) => {
+  await assertExternalBeneficiaryOtpReady(userId, input);
+  return requestTransferOtp(userId, toOtpTransferInput(input));
+};
+
+export const verifyExternalBeneficiaryTransferOtp = async (
+  userId: string,
+  input: ExternalBeneficiaryTransferInput,
+  otp: string,
+) => {
+  await assertExternalBeneficiaryOtpReady(userId, input);
+  return verifyTransferOtp(userId, toOtpTransferInput(input), otp);
 };

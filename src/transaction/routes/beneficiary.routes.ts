@@ -3,12 +3,14 @@ import { Router } from "express";
 import { authenticate } from "../../middleware/authenticate";
 import { authorize } from "../../middleware/authorize";
 import { validate } from "../../middleware/validate";
+import { transferRateLimiter } from "../../middleware/rateLimiter";
 import {
   createBeneficiary,
   deleteBeneficiary,
   getBeneficiary,
   listBeneficiaries,
   updateBeneficiary,
+  verifyExternalBeneficiary,
 } from "../controllers/beneficiary.controller";
 import {
   beneficiaryIdParamsSchema,
@@ -34,6 +36,15 @@ router.get(
   authorize("CUSTOMER"),
   validate({ query: listBeneficiariesQuerySchema }),
   listBeneficiaries,
+);
+
+router.post(
+  "/:beneficiaryId/verify",
+  authenticate,
+  transferRateLimiter,
+  authorize("CUSTOMER"),
+  validate({ params: beneficiaryIdParamsSchema }),
+  verifyExternalBeneficiary,
 );
 
 router.patch(

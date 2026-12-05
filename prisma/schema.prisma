@@ -566,6 +566,11 @@ model Beneficiary {
   provider         PaymentProvider?
   currencyCode     String            @map("currency_code") @db.Char(3)
   status           BeneficiaryStatus @default(ACTIVE)
+  verificationStatus BeneficiaryVerificationStatus @default(UNVERIFIED) @map("verification_status")
+  verifiedAt       DateTime?         @map("verified_at")
+  verificationReference String?      @map("verification_reference")
+  verificationMetadata Json?         @map("verification_metadata")
+  verificationAttempts Int            @default(0) @map("verification_attempts")
   createdAt        DateTime          @default(now()) @map("created_at")
   updatedAt        DateTime          @updatedAt @map("updated_at")
   account          Account?           @relation(fields: [accountId], references: [id], onDelete: Restrict)
@@ -835,6 +840,14 @@ enum BeneficiaryStatus {
   ACTIVE
   INACTIVE
   BLOCKED
+}
+
+enum BeneficiaryVerificationStatus {
+  UNVERIFIED
+  PENDING
+  VERIFIED
+  SIMULATED
+  FAILED
 }
 
 enum PaymentProvider {

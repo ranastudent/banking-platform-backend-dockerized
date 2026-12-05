@@ -7,6 +7,7 @@ import {
   listBeneficiaries as listBeneficiariesService,
   authorizeBeneficiaryView,
   updateBeneficiary as updateBeneficiaryService,
+  verifyExternalBeneficiary as verifyExternalBeneficiaryService,
 } from "../services/beneficiary.service";
 import type {
   BeneficiaryIdParams,
@@ -128,6 +129,25 @@ export const getBeneficiary = async (
   res.status(200).json({
     success: true,
     data: { beneficiary },
+    requestId: req.requestId,
+  });
+};
+
+
+export const verifyExternalBeneficiary = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  const user = requireAuthenticatedUser(req);
+  const params = req.validatedParams as BeneficiaryIdParams;
+  const result = await verifyExternalBeneficiaryService(user.id, params.beneficiaryId, {
+    requestId: req.requestId,
+    ipAddress: req.ip,
+    userAgent: req.get("user-agent") ?? undefined,
+  });
+  res.status(200).json({
+    success: true,
+    data: result,
     requestId: req.requestId,
   });
 };

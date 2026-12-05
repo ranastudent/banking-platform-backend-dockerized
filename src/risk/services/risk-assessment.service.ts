@@ -18,15 +18,20 @@ export const assessTransferRisk = async (input: {
     const now = new Date();
     const hourAgo = new Date(now.getTime() - 60 * 60 * 1000);
     const [beneficiary, failedAttempts, recentTransfers, velocity] = await Promise.all([
-      prisma.beneficiary.findFirst({
-        where: { userId, accountId: receiverAccountId, beneficiaryType: "INTERNAL", status: "ACTIVE" },
-        select: { id: true },
-      }),
+      transfer.beneficiaryId
+        ? prisma.beneficiary.findFirst({
+            where: { id: transfer.beneficiaryId, userId, status: "ACTIVE" },
+            select: { id: true },
+          })
+        : prisma.beneficiary.findFirst({
+            where: { userId, accountId: receiverAccountId, beneficiaryType: "INTERNAL", status: "ACTIVE" },
+            select: { id: true },
+          }),
       prisma.transaction.count({
-        where: { sourceAccountId: senderAccountId, type: "INTERNAL_TRANSFER", status: "FAILED", createdAt: { gte: hourAgo } },
+        where: { sourceAccountId: senderAccountId, type: { in: ["INTERNAL_TRANSFER", "EXTERNAL_TRANSFER"] }, status: "FAILED", createdAt: { gte: hourAgo } },
       }),
       prisma.transaction.aggregate({
-        where: { sourceAccountId: senderAccountId, type: "INTERNAL_TRANSFER", status: "COMPLETED", createdAt: { gte: hourAgo } },
+        where: { sourceAccountId: senderAccountId, type: { in: ["INTERNAL_TRANSFER", "EXTERNAL_TRANSFER"] }, status: "COMPLETED", createdAt: { gte: hourAgo } },
         _avg: { amount: true },
       }),
       recordTransferVelocity(userId, senderAccountId),

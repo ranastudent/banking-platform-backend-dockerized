@@ -81,6 +81,12 @@ export const assertDailyTransferLimit = async (
     amount: Prisma.Decimal;
     now?: Date;
     onExceeded?: "REJECT" | "REQUIRE_APPROVAL";
+    /**
+     * When a previously held transfer is being approved, exclude that held
+     * row from prior daily usage because the requested amount is being
+     * evaluated for execution now. Otherwise its amount is counted twice.
+     */
+    excludeTransactionId?: string;
   },
 ): Promise<boolean> => {
   const now = args.now ?? new Date();
@@ -118,6 +124,9 @@ export const assertDailyTransferLimit = async (
       // Include active statuses that reserve/consume capacity. Failed,
       // cancelled, rejected and expired transactions do not count.
       status: { in: ["PENDING", "ON_HOLD", "PROCESSING", "COMPLETED"] },
+      ...(args.excludeTransactionId
+        ? { id: { not: args.excludeTransactionId } }
+        : {}),
       createdAt: { gte: window.start, lt: window.end },
     },
     _sum: { amount: true },

@@ -2,6 +2,7 @@ import { Router } from "express";
 import { authenticate } from "../../middleware/authenticate";
 import { authorize } from "../../middleware/authorize";
 import { transferRateLimiter } from "../../middleware/rateLimiter";
+import { requireIdempotencyKey } from "../../middleware/idempotency.middleware";
 import {
   requestTransferOtpController,
   verifyTransferOtpController,
@@ -38,6 +39,7 @@ router.post(
   authenticate,
   transferRateLimiter,
   authorize("CUSTOMER"),
+  requireIdempotencyKey,
   verifyTransferOtpController,
 );
 

@@ -1,5 +1,5 @@
 import "../setup";
-import request from "supertest";
+import { requestWithTransferOtp as request } from "../helpers/transferRequest";
 import { afterEach, describe, expect, it } from "vitest";
 import { prisma } from "../../config/prisma";
 import app from "../../app";

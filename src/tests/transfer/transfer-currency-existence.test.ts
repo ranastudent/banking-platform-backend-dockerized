@@ -1,6 +1,6 @@
 import "../setup";
 import { findUnusedCurrencyCode } from "../helpers/unused-currency";
-import request from "supertest";
+import { requestWithTransferOtp as request } from "../helpers/transferRequest";
 
 import { afterEach, describe, expect, it } from "vitest";
 

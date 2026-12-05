@@ -1,5 +1,5 @@
 import "../setup";
-import request from "supertest";
+import { requestWithTransferOtp as request } from "../helpers/transferRequest";
 import {
   afterEach,
   describe,
@@ -167,7 +167,7 @@ describe("14.3.2 Transfer Role Authorization", () => {
     expect(response.status).not.toBe(403);
   });
 
-  it("should allow ADMIN to pass role authorization", async () => {
+  it("should reject ADMIN from initiating a customer-only transfer", async () => {
     const admin = await createUser("ADMIN");
 
     const accessToken =
@@ -189,9 +189,11 @@ describe("14.3.2 Transfer Role Authorization", () => {
         .send(transferPayload);
 
     /*
-     * ADMIN is an allowed role.
+     * Transfer initiation is deliberately CUSTOMER-only. Administrative
+     * review is performed through the dedicated admin risk-review routes.
      */
-    expect(response.status).not.toBe(403);
+    expect(response.status).toBe(403);
+    expect(response.body.error.code).toBe("FORBIDDEN");
   });
 
   it("should reject SUPPORT with 403", async () => {

@@ -1,4 +1,5 @@
 import "../setup";
+import { seedTestBdtExchangeRate } from "../helpers/seedTestBdtExchangeRate";
 import { findUnusedCurrencyCode } from "../helpers/unused-currency";
 import {
   afterEach,
@@ -107,6 +108,12 @@ describe("14.2.5 Currency Validation", () => {
      * transfer data has been removed.
      */
     if (createdCurrencyCodes.length > 0) {
+      await prisma.exchangeRate.deleteMany({
+        where: {
+          baseCurrency: { in: createdCurrencyCodes },
+        },
+      });
+
       await prisma.currency.deleteMany({
         where: {
           code: {
@@ -220,6 +227,8 @@ describe("14.2.5 Currency Validation", () => {
     });
 
     createdCurrencyCodes.push(currency.code);
+
+    await seedTestBdtExchangeRate(currency.code);
 
     return currency;
   };

@@ -1,5 +1,6 @@
 import "../setup";
-import request from "supertest";
+import { requestWithTransferOtp as request } from "../helpers/transferRequest";
+import { seedTestBdtExchangeRate } from "../helpers/seedTestBdtExchangeRate";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { prisma } from "../../config/prisma";
@@ -9,6 +10,7 @@ import { generateAccessToken } from "../../auth/utils/jwt";
 const createdUserIds: string[] = [];
 const createdAccountIds: string[] = [];
 const createdTransactionIds: string[] = [];
+const createdExchangeRateIds: string[] = [];
 
 afterEach(async () => {
   if (createdAccountIds.length > 0) {
@@ -66,6 +68,12 @@ afterEach(async () => {
     });
   }
 
+  if (createdExchangeRateIds.length > 0) {
+    await prisma.exchangeRate.deleteMany({
+      where: { id: { in: createdExchangeRateIds } },
+    });
+  }
+
   if (createdAccountIds.length > 0) {
     await prisma.accountBalance.deleteMany({
       where: {
@@ -95,6 +103,7 @@ afterEach(async () => {
   }
 
   createdTransactionIds.length = 0;
+  createdExchangeRateIds.length = 0;
   createdAccountIds.length = 0;
   createdUserIds.length = 0;
 });
@@ -242,6 +251,11 @@ describe("14.7.6 Currency Normalization", () => {
 
     await createUsdBalance(sender.id, "1000");
     await createUsdBalance(receiver.id, "500");
+
+    // Daily transfer limits are converted to BDT. Seed an explicit,
+    // isolated test FX rate rather than weakening production fail-closed logic.
+    const testRate = await seedTestBdtExchangeRate("USD");
+    if (testRate) createdExchangeRateIds.push(testRate.id);
 
     const token = createAccessToken(user);
 

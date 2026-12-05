@@ -1,5 +1,5 @@
 import "../setup";
-import request from "supertest";
+import { requestWithTransferOtp as request } from "../helpers/transferRequest";
 import {
   afterEach,
   describe,
@@ -384,6 +384,8 @@ describe(
         /*
          * Authorization must reject the request.
          */
+        // The transfer service deliberately distinguishes an authenticated
+        // caller's ownership violation as 403 FORBIDDEN.
         expect(response.status).toBe(403);
 
         expect(

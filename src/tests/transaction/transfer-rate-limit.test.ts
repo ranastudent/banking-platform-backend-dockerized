@@ -1,6 +1,6 @@
 import "../setup";
 import express from "express";
-import request from "supertest";
+import { requestWithTransferOtp as request } from "../helpers/transferRequest";
 import jwt from "jsonwebtoken";
 import { randomUUID } from "node:crypto";
 import {

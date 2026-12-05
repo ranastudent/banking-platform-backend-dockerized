@@ -1,5 +1,5 @@
 import "../setup";
-import request from "supertest";
+import { requestWithTransferOtp as request } from "../helpers/transferRequest";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -572,13 +572,13 @@ describe("14.7.3 Account Ownership Validation", () => {
     // Ownership violation must be rejected
     // --------------------------------------------------------
 
+    // The OTP-verified transfer service reports an ownership violation
+    // as FORBIDDEN (403); no balances or ledger entries may change.
     expect(response.status).toBe(403);
 
     expect(response.body.success).toBe(false);
 
-    expect(response.body.error.code).toBe(
-      "FORBIDDEN",
-    );
+    expect(response.body.error.code).toBe("FORBIDDEN");
 
     // --------------------------------------------------------
     // Customer A balance unchanged

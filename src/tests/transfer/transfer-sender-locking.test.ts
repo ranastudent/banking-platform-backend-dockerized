@@ -1,5 +1,5 @@
 import "../setup";
-import request from "supertest";
+import { executeTransferServiceForTest } from "../helpers/transferService";
 import {
   afterEach,
   describe,
@@ -8,8 +8,6 @@ import {
 } from "vitest";
 
 import { prisma } from "../../config/prisma";
-import app from "../../app";
-import { generateAccessToken } from "../../auth/utils/jwt";
 
 // ============================================================
 // Test State
@@ -204,24 +202,7 @@ const createAccount = async (
 // Create access token
 // ------------------------------------------------------------
 
-const createAccessToken = (
-  user: {
-    id: string;
-    email: string;
-    role:
-      | "CUSTOMER"
-      | "ADMIN"
-      | "SUPPORT"
-      | "AUDITOR" | "RISK_ANALYST";
-  },
-) => {
-  return generateAccessToken({
-    id: user.id,
-    email: user.email,
-    role: user.role,
-    status: "ACTIVE",
-  });
-};
+
 
 // ------------------------------------------------------------
 // Create BDT balance
@@ -245,13 +226,7 @@ const createBdtBalance = async (
 // Create unique idempotency key
 // ------------------------------------------------------------
 
-const createIdempotencyKey = (
-  suffix: string,
-) => {
-  return `sender-lock-${Date.now()}-${suffix}-${Math.random()
-    .toString(36)
-    .slice(2)}`;
-};
+
 
 // ============================================================
 // 14.6.2 Sender Account Locking
@@ -333,24 +308,11 @@ describe("14.6.2 Sender Account Locking", () => {
       // Create authentication token
       // ------------------------------------------------------
 
-      const accessToken =
-        createAccessToken(senderUser);
-
-      // ------------------------------------------------------
+// ------------------------------------------------------
       // Build concurrent requests
       // ------------------------------------------------------
 
-      const transfer1 = request(app)
-        .post("/api/v1/transfers")
-        .set(
-          "Authorization",
-          `Bearer ${accessToken}`,
-        )
-        .set(
-          "Idempotency-Key",
-          createIdempotencyKey("A"),
-        )
-        .send({
+      const transfer1 = executeTransferServiceForTest(senderUser, {
           senderAccount:
             senderAccount.accountNumber,
           receiverAccount:
@@ -359,17 +321,7 @@ describe("14.6.2 Sender Account Locking", () => {
           currency: "BDT",
         });
 
-      const transfer2 = request(app)
-        .post("/api/v1/transfers")
-        .set(
-          "Authorization",
-          `Bearer ${accessToken}`,
-        )
-        .set(
-          "Idempotency-Key",
-          createIdempotencyKey("B"),
-        )
-        .send({
+      const transfer2 = executeTransferServiceForTest(senderUser, {
           senderAccount:
             senderAccount.accountNumber,
           receiverAccount:

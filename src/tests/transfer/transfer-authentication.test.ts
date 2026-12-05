@@ -6,7 +6,7 @@ import {
   expect,
   it,
 } from "vitest";
-import request from "supertest";
+import { requestWithTransferOtp as request } from "../helpers/transferRequest";
 import jwt from "jsonwebtoken";
 
 import app from "../../app";

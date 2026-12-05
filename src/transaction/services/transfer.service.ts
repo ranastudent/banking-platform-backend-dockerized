@@ -569,7 +569,7 @@ export const prepareTransfer = async (
               responseStatus: 202,
               responseBody: {
                 message: "Transfer is on hold pending risk review",
-                transaction: { id: transaction.id, reference: transaction.reference, status: "ON_HOLD" },
+                transaction: { ...transaction, amount: transaction.amount.toString() },
               },
             },
           });
@@ -809,6 +809,9 @@ export const prepareTransfer = async (
           currencyCode: currency.code,
           amount,
           onExceeded: "REQUIRE_APPROVAL",
+          ...(riskApproval
+            ? { excludeTransactionId: riskApproval.heldTransactionId }
+            : {}),
         });
 
         if (requiresDailyLimitApproval) {
@@ -876,7 +879,7 @@ export const prepareTransfer = async (
                 responseStatus: 202,
                 responseBody: {
                   message: "Transfer submitted for admin approval; funds reserved.",
-                  transaction: { id: pending.id, reference: pending.reference, status: "PENDING" },
+                  transaction: { ...pending, amount: pending.amount.toString() },
                 },
               },
             });

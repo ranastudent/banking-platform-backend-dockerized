@@ -167,12 +167,12 @@ describe(
           createAccessToken(user);
 
         const response = await request(app)
-          .post("/api/v1/transfers")
+          .post("/api/v1/transfers/otp/verify")
           .set(
             "Authorization",
             `Bearer ${accessToken}`,
           )
-          .send(transferPayload);
+          .send({ ...transferPayload, otp: "123456" });
 
         expect(response.status).toBe(400);
 

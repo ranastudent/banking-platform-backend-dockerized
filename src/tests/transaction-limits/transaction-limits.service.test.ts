@@ -45,7 +45,25 @@ describe("Phase 27 daily transaction limits", () => {
         amount: new Prisma.Decimal("5000"),
         now: new Date("2026-10-24T10:00:00.000Z"),
       }),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(false);
+  });
+
+
+  it("excludes the held transaction itself when checking daily usage during risk approval", async () => {
+    await assertDailyTransferLimit(tx, {
+      accountId: "account-1",
+      currencyCode: "BDT",
+      amount: new Prisma.Decimal("5000"),
+      excludeTransactionId: "held-transfer-1",
+      onExceeded: "REQUIRE_APPROVAL",
+      now: new Date("2026-10-24T10:00:00.000Z"),
+    });
+
+    expect(groupBy).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        id: { not: "held-transfer-1" },
+      }),
+    }));
   });
 
   it("rejects a transfer that exceeds the customer-level daily limit", async () => {

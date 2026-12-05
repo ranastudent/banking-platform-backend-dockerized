@@ -1,9 +1,7 @@
 import "../setup";
-import request from "supertest";
+import { executeTransferServiceForTest } from "../helpers/transferService";
 import { afterEach, describe, expect, it } from "vitest";
 import { prisma } from "../../config/prisma";
-import app from "../../app";
-import { generateAccessToken } from "../../auth/utils/jwt";
 
 const createdUserIds: string[] = [];
 const createdAccountIds: string[] = [];
@@ -118,22 +116,7 @@ const createAccount = async (
   return account;
 };
 
-const createAccessToken = (user: {
-  id: string;
-  email: string;
-  role:
-    | "CUSTOMER"
-    | "ADMIN"
-    | "SUPPORT"
-    | "AUDITOR" | "RISK_ANALYST";
-}) => {
-  return generateAccessToken({
-    id: user.id,
-    email: user.email,
-    role: user.role,
-    status: "ACTIVE",
-  });
-};
+
 
 const createBdtBalance = async (
   accountId: string,
@@ -149,11 +132,7 @@ const createBdtBalance = async (
   });
 };
 
-const createIdempotencyKey = (suffix: string) => {
-  return `same-sender-${Date.now()}-${suffix}-${Math.random()
-    .toString(36)
-    .slice(2)}`;
-};
+
 
 describe("14.6.5.1 Same Sender → Multiple Receivers", () => {
   it(
@@ -218,48 +197,25 @@ describe("14.6.5.1 Same Sender → Multiple Receivers", () => {
         "1000",
       );
 
-      const senderToken = createAccessToken(senderUser);
-
       // ---------------------------------------------------------
       // Act
       // ---------------------------------------------------------
 
-      const transferA = request(app)
-        .post("/api/v1/transfers")
-        .set("Authorization", `Bearer ${senderToken}`)
-        .set(
-          "Idempotency-Key",
-          createIdempotencyKey("A"),
-        )
-        .send({
+      const transferA = executeTransferServiceForTest(senderUser, {
           senderAccount: senderAccount.accountNumber,
           receiverAccount: receiverAccountA.accountNumber,
           amount: "1000",
           currency: "BDT",
         });
 
-      const transferB = request(app)
-        .post("/api/v1/transfers")
-        .set("Authorization", `Bearer ${senderToken}`)
-        .set(
-          "Idempotency-Key",
-          createIdempotencyKey("B"),
-        )
-        .send({
+      const transferB = executeTransferServiceForTest(senderUser, {
           senderAccount: senderAccount.accountNumber,
           receiverAccount: receiverAccountB.accountNumber,
           amount: "1000",
           currency: "BDT",
         });
 
-      const transferC = request(app)
-        .post("/api/v1/transfers")
-        .set("Authorization", `Bearer ${senderToken}`)
-        .set(
-          "Idempotency-Key",
-          createIdempotencyKey("C"),
-        )
-        .send({
+      const transferC = executeTransferServiceForTest(senderUser, {
           senderAccount: senderAccount.accountNumber,
           receiverAccount: receiverAccountC.accountNumber,
           amount: "1000",

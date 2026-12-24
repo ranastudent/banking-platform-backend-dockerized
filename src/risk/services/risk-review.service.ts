@@ -59,8 +59,6 @@ export const getRiskReviewById = async (riskAnalysisId: string) => {
   });
   if (!item) throw new AppError("Risk assessment not found", 404, ErrorCode.RESOURCE_NOT_FOUND);
 
-  // Existing beneficiary records support a limited shared-recipient link view.
-  // Device-level graph analysis is not available in this schema yet.
   const tx = item.transaction as any;
   let linkedEntities: Record<string, unknown> = { sharedRecipientCustomerCount: 0, source: "BENEFICIARY_RECORDS" };
   const metadata = tx?.metadata && typeof tx.metadata === "object" ? tx.metadata as Record<string, unknown> : {};
@@ -128,9 +126,6 @@ export const decideRiskReview = async (
   const sourceAccount = risk.transaction.sourceAccount;
   const destinationAccount = risk.transaction.destinationAccount;
 
-  // External transfers are not executed by the internal-transfer approval
-  // path. An analyst may clear the security review, but the customer must
-  // submit a fresh request and complete OTP again before any payout/reserve.
   if (risk.transaction.type === "EXTERNAL_TRANSFER") {
     if (!sourceAccount) throw new AppError("External transfer owner could not be resolved", 409, ErrorCode.CONFLICT);
     const externalReview = await prisma.$transaction(async (tx) => {
@@ -211,7 +206,7 @@ export const decideRiskReview = async (
   if (input.decision === "REJECTED") {
     const rejected = await prisma.$transaction(async (tx) => {
       const rows = await tx.$queryRaw<Array<{ status: string }>>`
-        SELECT status FROM transactions WHERE id = ${risk.transactionId} FOR UPDATE
+        SELECT status FROM transactions WHERE id = ${risk.transactionId}::uuid FOR UPDATE
       `;
       if (!rows[0] || rows[0].status !== "ON_HOLD") {
         throw new AppError("Held transfer is no longer pending review", 409, ErrorCode.CONFLICT);
@@ -235,6 +230,8 @@ export const decideRiskReview = async (
         decision: "REJECTED",
         riskAnalysisId,
         ...(phase32Alert ? { fraudAlertId: phase32Alert.id } : {}),
+        actorType: "ADMIN",
+        actorId: adminUserId,
       });
       const review = await tx.riskReview.create({
         data: {
@@ -269,8 +266,6 @@ export const decideRiskReview = async (
     return { decision: "REJECTED", review: rejected, transactionId: risk.transactionId };
   }
 
-  // Execute through the same production transfer service. The original held
-  // row is locked and transitioned inside that service's financial transaction.
   if (!sourceAccount.user) {
     throw new AppError("Held transfer owner could not be resolved", 409, ErrorCode.CONFLICT);
   }

@@ -300,6 +300,33 @@ export const settleVerifiedDeposit = async (payment: VerifiedProviderPayment) =>
     });
     if (!deposit || !deposit.transaction) throw new AppError("Deposit request is incomplete", 409, ErrorCode.CONFLICT);
     if (deposit.provider !== payment.provider) throw new AppError("Provider does not match deposit", 400, ErrorCode.BAD_REQUEST);
+    // The request is already closed (for example it expired) but the provider
+    // reports money received: keep it visible for manual review.
+    if (deposit.status === "EXPIRED" || deposit.status === "FAILED" || deposit.status === "CANCELLED") {
+      if (payment.status !== "SUCCESS") return { status: deposit.status, depositId: deposit.id, credited: false };
+      const flagged = await tx.depositReconciliationRecord.findFirst({
+        where: { depositRequestId: deposit.id, status: "REVIEW_REQUIRED" }, select: { id: true },
+      });
+      if (!flagged) {
+        await tx.depositReconciliationRecord.create({
+          data: {
+            depositRequestId: deposit.id, provider: deposit.provider, status: "REVIEW_REQUIRED",
+            expectedAmount: deposit.amount, actualAmount: new Prisma.Decimal(payment.amount),
+            expectedCurrency: deposit.currencyCode, actualCurrency: payment.currency.toUpperCase(),
+            providerReference: payment.providerReference ?? null,
+            notes: `Provider confirmed payment after the request became ${deposit.status}; manual review required`,
+          },
+        });
+        await writeAuditLog({
+          userId: deposit.userId, action: "DEPOSIT_LATE_PAYMENT_REVIEW_REQUIRED",
+          resource: "DEPOSIT_REQUEST", resourceId: deposit.id,
+          description: "Payment confirmed for a closed deposit request",
+          metadata: { depositId: deposit.id, providerPaymentId: payment.providerPaymentId },
+        }, tx);
+      }
+      return { status: "REVIEW_REQUIRED", depositId: deposit.id, credited: false };
+    }
+
     if (!new Prisma.Decimal(payment.amount).equals(deposit.amount) || payment.currency.toUpperCase() !== deposit.currencyCode) {
       await tx.depositRequest.update({ where: { id: deposit.id }, data: { status: "PROCESSING" } });
       await tx.depositReconciliationRecord.create({

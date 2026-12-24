@@ -1,3 +1,4 @@
+import { assertCurrencyPrecision } from "../../utils/currencyPrecision";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import type { TransactionProvider } from "@prisma/client";
@@ -239,7 +240,7 @@ export const prepareExternalBeneficiaryTransfer = async (
         verificationStatus: true, verificationMetadata: true,
       },
     }),
-    prisma.currency.findFirst({ where: { code: input.currency, isActive: true }, select: { code: true } }),
+    prisma.currency.findFirst({ where: { code: input.currency, isActive: true }, select: { code: true, decimalPlaces: true } }),
   ]);
 
   if (!source) throw new AppError("Active source account not found or not owned by you", 404, ErrorCode.RESOURCE_NOT_FOUND);
@@ -254,6 +255,7 @@ export const prepareExternalBeneficiaryTransfer = async (
   const transactionProvider = provider as unknown as TransactionProvider;
 
   if (!currency) throw new AppError("Currency not found or inactive", 404, ErrorCode.RESOURCE_NOT_FOUND);
+  assertCurrencyPrecision(amount, currency);
   if (beneficiary.currencyCode !== input.currency) {
     throw new AppError("Transfer currency does not match the saved beneficiary currency", 409, ErrorCode.CONFLICT);
   }
@@ -655,4 +657,57 @@ export const getExternalBeneficiaryTransferStatus = async (
     providerReference: result.providerReference,
     metadata: result.metadata,
   });
+};
+
+const EXTERNAL_STUCK_AFTER_MS = 5 * 60 * 1000;
+
+/**
+ * Background sweep for payouts left in PROCESSING. Only a provider answer moves
+ * money; when the provider cannot say, the reservation stays locked.
+ */
+export const reconcileStuckExternalTransfers = async (batchSize = 50): Promise<number> => {
+  const stuck = await prisma.transaction.findMany({
+    where: {
+      type: "EXTERNAL_TRANSFER",
+      status: "PROCESSING",
+      updatedAt: { lte: new Date(Date.now() - EXTERNAL_STUCK_AFTER_MS) },
+    },
+    orderBy: { updatedAt: "asc" },
+    take: batchSize,
+    include: { externalProviderTransaction: true },
+  });
+
+  let settled = 0;
+  for (const transaction of stuck) {
+    const record = transaction.externalProviderTransaction;
+    if (!record) continue;
+    try {
+      const result = await getExternalTransferProviderAdapter(transaction.provider as never).lookupPayout({
+        transactionReference: transaction.reference,
+        providerTransactionId: record.providerTransactionId,
+      });
+      if (result && result.status !== "PROCESSING") {
+        await finalizeExternalPayout({
+          transactionId: transaction.id,
+          providerTransactionId: result.providerTransactionId,
+          status: result.status,
+          ...(result.providerReference !== undefined ? { providerReference: result.providerReference } : {}),
+          ...(result.metadata !== undefined ? { metadata: result.metadata } : {}),
+        });
+        settled += 1;
+        continue;
+      }
+    } catch (error) {
+      console.error("[external-transfer] reconciliation failed", {
+        transactionId: transaction.id,
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
+    }
+    // Move to the back of the queue so unresolved rows do not starve others.
+    await prisma.transaction.updateMany({
+      where: { id: transaction.id, status: "PROCESSING" },
+      data: { updatedAt: new Date() },
+    });
+  }
+  return settled;
 };

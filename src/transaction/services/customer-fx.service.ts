@@ -1,3 +1,4 @@
+import { assertCurrencyPrecision } from "../../utils/currencyPrecision";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../../config/prisma";
@@ -6,7 +7,7 @@ import { ErrorCode } from "../../errors/errorCodes";
 import type { AuthUser } from "../../types/auth";
 import type { CustomerFxInput } from "../schemas/customer-fx.schema";
 
-export const exchangeCustomerCurrency = async (user: AuthUser, input: CustomerFxInput, ipAddress?: string, userAgent?: string) => {
+export const exchangeCustomerCurrency = async (user: AuthUser, input: CustomerFxInput, ipAddress?: string, userAgent?: string, idempotencyRecordId?: string) => {
   if (input.sourceCurrency === input.targetCurrency) {
     throw new AppError("Source and target currencies must be different", 400, ErrorCode.VALIDATION_ERROR);
   }
@@ -37,8 +38,9 @@ export const exchangeCustomerCurrency = async (user: AuthUser, input: CustomerFx
     if (!rate) throw new AppError("No active exchange rate exists for this currency pair", 409, ErrorCode.CONFLICT);
 
     const sourceAmount = new Prisma.Decimal(input.sourceAmount);
+    assertCurrencyPrecision(sourceAmount, sourceCurrency);
     const appliedRate = rate.buyRate ?? rate.rate;
-    const targetAmount = sourceAmount.mul(appliedRate).toDecimalPlaces(targetCurrency.decimalPlaces, Prisma.Decimal.ROUND_HALF_UP);
+    const targetAmount = sourceAmount.mul(appliedRate).toDecimalPlaces(targetCurrency.decimalPlaces, Prisma.Decimal.ROUND_DOWN);
     if (targetAmount.lte(0)) throw new AppError("Calculated exchange amount is invalid", 400, ErrorCode.VALIDATION_ERROR);
 
     const balances = await tx.$queryRaw<Array<{id:string;currency_code:string;available_balance:Prisma.Decimal;locked_balance:Prisma.Decimal}>>`
@@ -109,10 +111,20 @@ export const exchangeCustomerCurrency = async (user: AuthUser, input: CustomerFx
       userId:user.id,notificationType:"TRANSACTION_SUCCESS",title:"Currency exchange completed",
       message:`You exchanged ${sourceAmount.toString()} ${input.sourceCurrency} for ${targetAmount.toString()} ${input.targetCurrency}. Reference: ${transaction.reference}.`,
       metadata:{transactionId:transaction.id,reference:transaction.reference}}}});
-    return {transaction:{id:transaction.id,reference:transaction.reference,status:transaction.status,type:transaction.type},
+    const result = {transaction:{id:transaction.id,reference:transaction.reference,status:transaction.status,type:transaction.type},
       source:{currency:input.sourceCurrency,amount:sourceAmount.toString(),balanceBefore:sourceBalance.available_balance.toString(),balanceAfter:sourceAfter.toString()},
       target:{currency:input.targetCurrency,amount:targetAmount.toString(),balanceBefore:targetBefore.toString(),balanceAfter:targetAfter.toString()},
       exchangeRate:{rate:appliedRate.toString(),baseCurrency:input.sourceCurrency,quoteCurrency:input.targetCurrency,version:rate.version},
       treasury:{sourceReserveAfter:sourceReserveAfter.toString(),targetReserveAfter:targetReserveAfter.toString()}};
+    // Stored in the same DB transaction as the money movement, so a retry with
+    // the same Idempotency-Key replays this result instead of exchanging again.
+    if (idempotencyRecordId) {
+      const completion = await tx.idempotencyRecord.updateMany({
+        where: { id: idempotencyRecordId, userId: user.id, responseStatus: null },
+        data: { responseStatus: 201, responseBody: result },
+      });
+      if (completion.count !== 1) throw new AppError("Unable to complete idempotency record", 409, ErrorCode.CONFLICT);
+    }
+    return result;
   },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
 };

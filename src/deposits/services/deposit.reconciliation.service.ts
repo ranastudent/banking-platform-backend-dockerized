@@ -5,11 +5,52 @@ import { getDepositProviderAdapter } from "../providers/provider.registry";
 import { settleVerifiedDeposit } from "./deposit.request.service";
 
 /**
- * Internal reconciliation sweep. It expires stale unpaid requests and matches
- * persisted provider settlement records to deposit/provider payment records.
- * It never credits customer balances; settlement crediting is handled only by
- * the verified payment finalization transaction.
+ * Internal reconciliation sweep. It asks the provider before expiring a stale
+ * request, re-checks stuck payments and matches persisted settlement records.
+ * Balances are only ever credited by the verified payment finalization
+ * transaction (settleVerifiedDeposit).
  */
+const LOOKUP_GIVE_UP_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Asks the provider what really happened and applies a final answer.
+ * Returns "final" (applied), "open" (provider says not paid yet), "none"
+ * (no provider payment exists) or "unknown" (provider could not be asked).
+ */
+const applyProviderTruth = async (depositId: string): Promise<"final" | "open" | "none" | "unknown"> => {
+  const deposit = await prisma.depositRequest.findUnique({
+    where: { id: depositId },
+    select: { id: true, provider: true },
+  });
+  if (!deposit) return "none";
+  const known = await prisma.depositProviderPayment.findFirst({
+    where: { depositRequestId: deposit.id },
+    orderBy: { createdAt: "desc" },
+    select: { providerPaymentId: true },
+  });
+  try {
+    const adapter = getDepositProviderAdapter(deposit.provider);
+    const verified = known
+      ? await adapter.verifyPayment(known.providerPaymentId)
+      : await adapter.lookupPaymentByMerchantReference(deposit.id);
+    if (!verified) return "none";
+    if (verified.status !== "SUCCESS" && verified.status !== "FAILED" && verified.status !== "CANCELLED") return "open";
+    if (verified.provider !== deposit.provider || verified.merchantReference !== deposit.id) return "unknown";
+    await settleVerifiedDeposit({
+      ...verified,
+      eventId: `reconcile-${deposit.id}`,
+      eventType: "reconciliation.status_check",
+    });
+    return "final";
+  } catch (error) {
+    logger.warn("deposit.reconciliation.provider_check_failed", {
+      depositId: deposit.id,
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
+    return "unknown";
+  }
+};
+
 export const runDepositReconciliation = async (): Promise<{
   expiredRequests: number;
   matchedSettlements: number;
@@ -22,11 +63,17 @@ export const runDepositReconciliation = async (): Promise<{
       status: { in: ["INITIATED", "PAYMENT_PENDING"] },
       expiresAt: { lte: now },
     },
-    select: { id: true, transactionId: true },
+    select: { id: true, transactionId: true, expiresAt: true },
     take: 500,
   });
   let expiredRequests = 0;
   for (const item of expired) {
+    const outcome = await applyProviderTruth(item.id);
+    if (outcome === "final") continue;
+    // Provider unreachable: retry on later sweeps for a day. A success that
+    // arrives after expiry still goes to manual review.
+    if (outcome === "unknown" && item.expiresAt && now.getTime() - item.expiresAt.getTime() < LOOKUP_GIVE_UP_MS) continue;
+
     await prisma.$transaction(async (tx) => {
       const locked = await tx.$queryRaw<Array<{ id: string; status: string }>>`
         SELECT id, status FROM deposit_requests WHERE id = CAST(${item.id} AS uuid) FOR UPDATE
@@ -64,6 +111,12 @@ export const runDepositReconciliation = async (): Promise<{
       include: { transaction: true },
     });
     if (!deposit || !deposit.transaction) continue;
+    const alreadyInReview = await prisma.depositReconciliationRecord.findFirst({
+      where: { depositRequestId: deposit.id, status: { in: ["MISMATCHED", "REVIEW_REQUIRED"] } },
+      select: { id: true },
+    });
+    if (!alreadyInReview && (await applyProviderTruth(deposit.id)) === "final") continue;
+
     let payment = await prisma.depositProviderPayment.findFirst({
       where: { depositRequestId: deposit.id },
       select: { id: true, status: true, createdAt: true },

@@ -38,6 +38,14 @@ export const detectTransactionAnomalies = async (event: any): Promise<DetectionR
 export const persistAnomalies = async (event: any, detections: DetectionResult[]) => {
   const created = [];
   for (const detection of detections) {
+    // A re-run of an interrupted event must not duplicate its findings.
+    const existing = await db.anomalyDetectionResult.findFirst({
+      where: { monitoringEventId: event.id, detectionType: detection.detectionType },
+    });
+    if (existing) {
+      created.push(existing);
+      continue;
+    }
     const result = await db.anomalyDetectionResult.create({
       data: {
         monitoringEventId: event.id,

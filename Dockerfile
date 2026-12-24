@@ -22,7 +22,8 @@ COPY tsconfig.json vitest.config.ts ./
 COPY src ./src
 # Tests import the application, which loads docs/openapi.json through swagger.ts.
 COPY docs ./docs
-RUN npm run build
+COPY fix-esm-imports.mjs ./
+RUN npm run build && node fix-esm-imports.mjs
 
 # Install only runtime dependencies in a clean layer.
 # Prisma's postinstall generates the client using the schema/config copied above.
@@ -31,7 +32,8 @@ ENV NODE_ENV=production
 COPY package.json package-lock.json ./
 COPY prisma ./prisma
 COPY prisma.config.ts ./
-RUN npm ci --omit=dev
+RUN npm ci --omit=dev \
+    && npx prisma generate
 
 # Minimal runtime image. Debian slim is used for predictable native-module
 # compatibility (bcrypt/Prisma) rather than Alpine/musl.

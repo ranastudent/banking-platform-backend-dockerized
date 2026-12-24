@@ -3,7 +3,7 @@ import { prisma } from "../../config/prisma";
 import { writeAuditLog } from "../../audit/audit.service";
 import { AppError } from "../../errors/AppError";
 import { ErrorCode } from "../../errors/errorCodes";
-import { extractReasonCodes, mapCustomerReasons, type Locale } from "./customer-reason-mapping.service";
+import { extractReasonCodes, mapCustomerReasons, mapCustomerReasonDetails, type Locale } from "./customer-reason-mapping.service";
 import { recordDecisionTimelineWithClient } from "./decision-timeline.service";
 
 const db = prisma as any;
@@ -73,8 +73,6 @@ export const createDecisionExplanationWithClient = async (client: any, input: {
   locale?: Locale; reasons?: unknown; actorType?: string; actorId?: string;
 }) => {
   const locale: Locale = input.locale === "bn" ? "bn" : "en";
-  // Serialize decision version allocation per transaction to prevent two
-  // concurrent producers from creating competing ACTIVE versions.
   if (typeof client.$queryRaw === "function") {
     await client.$queryRaw`SELECT id FROM transactions WHERE id = ${input.transactionId}::uuid FOR UPDATE`;
   }
@@ -118,7 +116,6 @@ export const createDecisionExplanationWithClient = async (client: any, input: {
       source: input.source, decision: input.decision, decisionVersion: version,
       riskAnalysisId: input.riskAnalysisId, monitoringEventId: input.monitoringEventId, fraudAlertId: input.fraudAlertId,
       customerTitle: copy.title, customerMessage: copy.message,
-      // Internal codes stay in the database and are never selected by customer APIs.
       reasonCodes: extractReasonCodes(reasons),
       customerReasons,
       messageVersion: 1,
@@ -283,13 +280,13 @@ const toCustomerDecision = (item: any, requestedLocale?: Locale) => {
     item.source === "PHASE33_MONITORING" ? "PHASE33" : "PHASE32",
     locale,
   );
+  const noReasonsAndApproved = extractReasonCodes(item.reasonCodes).length === 0 && item.securityStatus === "APPROVED";
   return {
     publicReference: item.publicReference, phase: item.phase, decision: item.decision,
     securityStatus: item.securityStatus, status: item.status,
     customerTitle: localizedCopy.title, customerMessage: localizedCopy.message,
-    customerReasons: extractReasonCodes(item.reasonCodes).length === 0 && item.securityStatus === "APPROVED"
-      ? []
-      : mapCustomerReasons(item.reasonCodes, locale),
+    customerReasons: noReasonsAndApproved ? [] : mapCustomerReasons(item.reasonCodes, locale),
+    customerReasonDetails: noReasonsAndApproved ? [] : mapCustomerReasonDetails(item.reasonCodes, locale),
     requiredActions: localizedCopy.actions,
     transaction: {
       reference: tx?.reference, type: tx?.type, status: tx?.status,
@@ -429,10 +426,9 @@ export const submitCustomerDecisionConfirmation = async (customerId: string, ref
           comment: "Created from a customer security incident report.",
         },
       });
-      // Revoke refresh sessions; do not silently disable the account or alter ledger state.
       await tx.refreshToken.updateMany({ where: { userId: customerId, revokedAt: null }, data: { revokedAt: new Date() } });
       const securityReviewers = await tx.user.findMany({
-        where: { role: { in: ["ADMIN", "RISK_ANALYST"] }, status: "ACTIVE" },
+        where: { role: { in: ["ADMIN", "RISK_ANALYST", "AUDITOR"] }, status: "ACTIVE" },
         select: { id: true },
       });
       if (securityReviewers.length) {

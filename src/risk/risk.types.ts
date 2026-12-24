@@ -1,11 +1,19 @@
-export type RiskLevel = "LOW" | "HIGH";
+export type RiskLevel = "LOW" | "MEDIUM" | "HIGH";
 export type RiskDecision = "APPROVE" | "HOLD";
 
 export interface RiskReason {
   ruleId: string;
   description: string;
   points: number;
+  severity?: "LOW" | "MEDIUM" | "HIGH";
   evidence?: Record<string, string | number | boolean | null>;
+}
+
+export interface MlRiskSignal {
+  modelVersion: string;
+  score: number; // 0..100
+  confidence: number; // 0..1
+  shadowMode: boolean;
 }
 
 export interface RiskContext {
@@ -38,6 +46,8 @@ export interface RiskAssessment {
   score: number;
   level: RiskLevel;
   decision: RiskDecision;
+  primaryReasonCode: string | null;
   reasons: RiskReason[];
   engineVersion: string;
+  mlSignal?: MlRiskSignal;
 }

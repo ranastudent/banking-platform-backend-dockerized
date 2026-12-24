@@ -7,6 +7,9 @@ import type {
   NotificationType,
   TransferCommittedPayload,
 } from "./types";
+import { notificationTypes } from "./types";
+
+class PermanentOutboxError extends Error {}
 
 let timer: NodeJS.Timeout | null = null;
 let publishing = false;
@@ -65,7 +68,7 @@ export const publishPendingOutboxEvents = async (): Promise<void> => {
                 typeof payload.transactionId !== "string" ||
                 typeof payload.actorUserId !== "string"
               ) {
-                throw new Error(
+                throw new PermanentOutboxError(
                   `Invalid payload for outbox event ${event.id}`,
                 );
               }
@@ -89,7 +92,7 @@ export const publishPendingOutboxEvents = async (): Promise<void> => {
                 typeof payload.userId !== "string" ||
                 !payload.payload || typeof payload.payload !== "object" || Array.isArray(payload.payload)
               ) {
-                throw new Error(`Invalid monitoring payload for outbox event ${event.id}`);
+                throw new PermanentOutboxError(`Invalid monitoring payload for outbox event ${event.id}`);
               }
               await ingestMonitoringEvent({
                 eventKey: payload.eventKey,
@@ -111,19 +114,11 @@ export const publishPendingOutboxEvents = async (): Promise<void> => {
                 metadata?: unknown;
               };
 
-              const allowedTypes: NotificationType[] = [
-                "TRANSFER_SUCCESS",
-                "TRANSFER_FAILED",
-                "DEPOSIT_SUCCESS",
-                "WITHDRAWAL_SUCCESS",
-                "ACCOUNT_BLOCKED",
-                "SECURITY_ALERT",
-              ];
 
               if (
                 typeof payload.userId !== "string" ||
                 typeof payload.notificationType !== "string" ||
-                !allowedTypes.includes(
+                !notificationTypes.includes(
                   payload.notificationType as NotificationType,
                 ) ||
                 typeof payload.title !== "string" ||
@@ -133,7 +128,7 @@ export const publishPendingOutboxEvents = async (): Promise<void> => {
                     typeof payload.metadata !== "object" ||
                     Array.isArray(payload.metadata)))
               ) {
-                throw new Error(
+                throw new PermanentOutboxError(
                   `Invalid notification payload for outbox event ${event.id}`,
                 );
               }
@@ -159,7 +154,7 @@ export const publishPendingOutboxEvents = async (): Promise<void> => {
 
               await enqueueNotificationEvent(notificationPayload);
             } else {
-              throw new Error(
+              throw new PermanentOutboxError(
                 `Unsupported outbox event type: ${event.eventType}`,
               );
             }
@@ -184,6 +179,11 @@ export const publishPendingOutboxEvents = async (): Promise<void> => {
               data: {
                 attempts: { increment: 1 },
                 lastError: message.slice(0, 2000),
+                // A malformed event can never succeed, so take it out of the
+                // queue. Temporary errors (Redis/DB down) stay PENDING.
+                ...(error instanceof PermanentOutboxError
+                  ? { status: "FAILED" as const }
+                  : {}),
               },
             });
 

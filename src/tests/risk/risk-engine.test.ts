@@ -21,7 +21,7 @@ const context = (overrides: Partial<RiskContext> = {}): RiskContext => ({
 describe("RuleBasedRiskEngine", () => {
   it("approves a normal low-risk transfer", async () => {
     const result = await new RuleBasedRiskEngine().assess(context());
-    expect(result).toMatchObject({ score: 0, level: "LOW", decision: "APPROVE", engineVersion: "rules-v1" });
+    expect(result).toMatchObject({ score: 0, level: "LOW", decision: "APPROVE", engineVersion: "rules-v1.1" });
   });
 
   it("holds a large transfer to a new beneficiary", async () => {

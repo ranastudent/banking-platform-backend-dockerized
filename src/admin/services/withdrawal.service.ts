@@ -264,20 +264,19 @@ export const decideAdminWithdrawal = async (
     const balance = await lockBalance(tx, row.source_account_id!, row.currency_code);
 
     if (actualDecision === "APPROVED") {
-      const metadata = {
+      const metadata: Record<string, unknown> = {
         ...asMetadata(row.metadata),
         withdrawalHoldMode: asMetadata(row.metadata).withdrawalHoldMode ?? "LEGACY_DEBITED",
         payoutStatus: "AWAITING_PAYOUT",
       };
+      // The money stays locked until the payout is confirmed or fails.
       if (metadata.withdrawalHoldMode === "LOCKED") {
-        const update = await tx.accountBalance.updateMany({
-          where: { id: balance.id, lockedBalance: { gte: row.amount } },
-          data: { lockedBalance: { decrement: row.amount } },
-        });
-        if (update.count !== 1) {
+        if (balance.locked_balance.lt(row.amount)) {
           throw new AppError("Locked balance is insufficient to approve this withdrawal", 409, ErrorCode.CONFLICT);
         }
+        metadata.fundsStillLocked = true;
       }
+
       await tx.transaction.update({
         where: { id: row.id },
         data: {
@@ -434,4 +433,107 @@ export const expirePendingWithdrawals = async (batchSize = 100): Promise<number>
     if (didExpire) expiredCount += 1;
   }
   return expiredCount;
+};
+
+/**
+ * Final step of an approved withdrawal. PAID removes the money for good;
+ * FAILED returns it to the customer's available balance.
+ */
+export const settleAdminWithdrawalPayout = async (
+  transactionId: string,
+  outcome: "PAID" | "FAILED",
+  adminUserId: string,
+  details: { payoutReference?: string | undefined; reason?: string | undefined },
+  ipAddress?: string,
+  userAgent?: string,
+) => {
+  await prisma.$transaction(async (tx) => {
+    const row = await lockWithdrawal(tx, transactionId);
+    const metadata = asMetadata(row.metadata);
+    if (row.status !== "PROCESSING" || metadata.payoutStatus !== "AWAITING_PAYOUT") {
+      throw new AppError(`Withdrawal is not awaiting payout (status: ${row.status})`, 409, ErrorCode.CONFLICT);
+    }
+    const balance = await lockBalance(tx, row.source_account_id!, row.currency_code);
+    // Withdrawals approved before this change already had the hold removed.
+    const stillLocked = metadata.fundsStillLocked === true;
+
+    if (stillLocked) {
+      const updated = await tx.accountBalance.updateMany({
+        where: { id: balance.id, lockedBalance: { gte: row.amount } },
+        data: {
+          lockedBalance: { decrement: row.amount },
+          ...(outcome === "FAILED" ? { availableBalance: { increment: row.amount } } : {}),
+        },
+      });
+      if (updated.count !== 1) throw new AppError("Locked balance is insufficient", 409, ErrorCode.CONFLICT);
+    } else if (outcome === "FAILED") {
+      await tx.accountBalance.update({ where: { id: balance.id }, data: { availableBalance: { increment: row.amount } } });
+    }
+
+    if (outcome === "FAILED") {
+      await tx.ledgerEntry.create({
+        data: {
+          transactionId: row.id,
+          accountId: row.source_account_id!,
+          currencyCode: row.currency_code,
+          entryType: "CREDIT",
+          amount: row.amount,
+          balanceBefore: balance.available_balance,
+          balanceAfter: balance.available_balance.add(row.amount),
+        },
+      });
+    }
+
+    await tx.transaction.update({
+      where: { id: row.id },
+      data: {
+        status: outcome === "PAID" ? "COMPLETED" : "FAILED",
+        failureReason: outcome === "FAILED" ? (details.reason ?? "Payout failed") : null,
+        metadata: {
+          ...metadata,
+          fundsStillLocked: false,
+          payoutStatus: outcome,
+          payoutReference: details.payoutReference ?? null,
+          payoutSettledBy: adminUserId,
+          payoutSettledAt: new Date().toISOString(),
+        } as Prisma.InputJsonObject,
+      },
+    });
+
+    await tx.auditLog.create({
+      data: {
+        userId: adminUserId,
+        action: outcome === "PAID" ? "WITHDRAWAL_PAYOUT_COMPLETED" : "WITHDRAWAL_PAYOUT_FAILED",
+        entityType: "TRANSACTION",
+        entityId: row.id,
+        description: `Withdrawal ${row.reference} payout ${outcome.toLowerCase()}.`,
+        ipAddress: ipAddress ?? null,
+        userAgent: userAgent ?? null,
+        metadata: {
+          amount: row.amount.toString(),
+          currencyCode: row.currency_code,
+          payoutReference: details.payoutReference ?? null,
+          reason: details.reason ?? null,
+        },
+      },
+    });
+
+    const account = await tx.account.findUnique({ where: { id: row.source_account_id! }, select: { userId: true } });
+    if (!account) throw new AppError("Withdrawal account not found", 404, ErrorCode.RESOURCE_NOT_FOUND);
+    await tx.outboxEvent.create({
+      data: {
+        eventType: "NOTIFICATION_REQUESTED",
+        payload: {
+          userId: account.userId,
+          notificationType: "TRANSACTION",
+          title: outcome === "PAID" ? "Withdrawal completed" : "Withdrawal failed",
+          message: outcome === "PAID"
+            ? `Your withdrawal ${row.reference} has been paid out.`
+            : `Your withdrawal ${row.reference} could not be paid out. The funds are back in your available balance.`,
+          metadata: { transactionId: row.id, reference: row.reference },
+        },
+      },
+    });
+  });
+  return { transaction: await getAdminWithdrawalById(transactionId) };
 };

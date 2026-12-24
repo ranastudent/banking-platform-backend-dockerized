@@ -1,3 +1,4 @@
+import { assertCurrencyPrecision } from "../../utils/currencyPrecision";
 import { randomUUID } from "node:crypto";
 
 import { Prisma } from "@prisma/client";
@@ -484,6 +485,8 @@ export const prepareWithdrawal = async (
     const amount = new Prisma.Decimal(
       input.amount,
     );
+
+    assertCurrencyPrecision(amount, currency);
 
     /*
      * 13.7

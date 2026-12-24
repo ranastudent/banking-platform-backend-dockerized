@@ -4,6 +4,7 @@ import { AppError } from "../../errors/AppError";
 import { ErrorCode } from "../../errors/errorCodes";
 import {
   decideAdminWithdrawal,
+  settleAdminWithdrawalPayout,
   getAdminPendingWithdrawals,
   getAdminWithdrawalById,
 } from "../services/withdrawal.service";
@@ -95,3 +96,25 @@ export const approveWithdrawal = (req: Request, res: Response): Promise<void> =>
 
 export const rejectWithdrawal = (req: Request, res: Response): Promise<void> =>
   decide(req, res, "REJECTED");
+
+const payoutSchema = z.object({
+  payoutReference: z.string().trim().min(3).max(200).optional(),
+  reason: z.string().trim().min(3).max(500).optional(),
+});
+
+const settlePayout = async (req: Request, res: Response, outcome: "PAID" | "FAILED"): Promise<void> => {
+  if (!req.user) throw new AppError("Authentication required", 401, ErrorCode.UNAUTHORIZED);
+  const id = z.uuid().safeParse(req.params.transactionId);
+  if (!id.success) throw new AppError("Invalid withdrawal transaction ID", 400, ErrorCode.BAD_REQUEST);
+  const body = payoutSchema.safeParse(req.body ?? {});
+  if (!body.success) throw new AppError(body.error.issues[0]?.message ?? "Invalid payout data", 400, ErrorCode.VALIDATION_ERROR);
+  // Proof is required for either outcome: a bank/provider reference for a paid
+  // payout, or the reason it failed.
+  if (outcome === "PAID" && !body.data.payoutReference) throw new AppError("payoutReference is required", 400, ErrorCode.VALIDATION_ERROR);
+  if (outcome === "FAILED" && !body.data.reason) throw new AppError("reason is required", 400, ErrorCode.VALIDATION_ERROR);
+  const data = await settleAdminWithdrawalPayout(id.data, outcome, req.user.id, body.data, req.ip, req.get("user-agent"));
+  res.status(200).json({ success: true, data, requestId: req.requestId });
+};
+
+export const completeWithdrawalPayout = (req: Request, res: Response): Promise<void> => settlePayout(req, res, "PAID");
+export const failWithdrawalPayout = (req: Request, res: Response): Promise<void> => settlePayout(req, res, "FAILED");

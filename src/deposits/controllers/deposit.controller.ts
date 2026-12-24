@@ -17,6 +17,8 @@ const requireUser = (req: Request) => {
   return req.user;
 };
 
+const FINISHED_EVENT_STATUSES = new Set(["SETTLED", "CANCELLED", "REVIEW_REQUIRED"]);
+
 export const getDepositMethods = async (req: Request, res: Response): Promise<void> => {
   requireUser(req);
   res.json({
@@ -172,7 +174,10 @@ export const receiveDepositWebhook = async (req: Request, res: Response): Promis
       const existing = await prisma.depositWebhookEvent.findUnique({
         where: { provider_eventId: { provider, eventId: normalized.eventId } },
       });
-      if (!existing || existing.status !== "FAILED") {
+      // Only a finished event is a duplicate. Anything else (still PROCESSING,
+      // FAILED, or left RECEIVED by a crash) is safe to run again because
+      // settlement locks the deposit row and credits it once.
+      if (!existing || FINISHED_EVENT_STATUSES.has(existing.status)) {
         res.status(200).json({ success: true, data: { duplicate: true }, requestId: req.requestId });
         return;
       }
@@ -254,11 +259,14 @@ export const receiveBkashCallback = async (req: Request, res: Response): Promise
       },
     });
   } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") throw error;
+    const existing = await prisma.depositWebhookEvent.findUnique({
+      where: { provider_eventId: { provider: "BKASH", eventId } },
+    });
+    if (!existing || FINISHED_EVENT_STATUSES.has(existing.status)) {
       res.status(200).json({ success: true, data: { duplicate: true, paymentID }, requestId: req.requestId });
       return;
     }
-    throw error;
   }
   const data = await settleVerifiedDeposit({
     ...verified, provider: "BKASH", eventId, eventType: "checkout.callback",

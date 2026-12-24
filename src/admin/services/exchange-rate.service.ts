@@ -141,16 +141,35 @@ export const createAdminExchangeRate = async (
     }
 
     if (input.status === "ACTIVE") {
+      const pair = {
+        baseCurrency: normalizedInput.baseCurrency,
+        quoteCurrency: normalizedInput.quoteCurrency,
+        status: "ACTIVE" as const,
+      };
+      const startsLater = input.effectiveFrom > new Date();
+
+      // A future rate must not switch the current one off early: the current
+      // rate only gets an end time. Rate lookups already check that window.
       await tx.exchangeRate.updateMany({
         where: {
-          baseCurrency: normalizedInput.baseCurrency,
-          quoteCurrency: normalizedInput.quoteCurrency,
-          status: "ACTIVE",
+          ...pair,
+          effectiveFrom: { lt: input.effectiveFrom },
+          OR: [{ effectiveTo: null }, { effectiveTo: { gt: input.effectiveFrom } }],
         },
-        data: {
-          status: "INACTIVE",
-          effectiveTo: input.effectiveFrom,
+        data: { effectiveTo: input.effectiveFrom },
+      });
+      // Retire rates that are replaced now, already over, or scheduled to start
+      // at/after the new one.
+      await tx.exchangeRate.updateMany({
+        where: {
+          ...pair,
+          OR: [
+            { effectiveTo: { lte: new Date() } },
+            { effectiveFrom: { gte: input.effectiveFrom } },
+            ...(startsLater ? [] : [{ effectiveFrom: { lt: input.effectiveFrom } }]),
+          ],
         },
+        data: { status: "INACTIVE" },
       });
     }
 

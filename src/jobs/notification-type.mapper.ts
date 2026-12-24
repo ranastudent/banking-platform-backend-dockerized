@@ -14,6 +14,8 @@ const notificationTypeMap: Record<
   TRANSFER_FAILED: PrismaNotificationType.TRANSACTION,
   DEPOSIT_SUCCESS: PrismaNotificationType.TRANSACTION,
   WITHDRAWAL_SUCCESS: PrismaNotificationType.TRANSACTION,
+  TRANSACTION: PrismaNotificationType.TRANSACTION,
+  TRANSACTION_SUCCESS: PrismaNotificationType.TRANSACTION,
   ACCOUNT_BLOCKED: PrismaNotificationType.SECURITY,
   SECURITY_ALERT: PrismaNotificationType.SECURITY,
 };

@@ -114,3 +114,36 @@ export const processMonitoringEvent = async (eventId: string) => {
     throw error;
   }
 };
+
+const MONITORING_STUCK_AFTER_MS = 10 * 60 * 1000;
+
+/** Re-runs events whose processor died while they were marked PROCESSING. */
+export const recoverStuckMonitoringEvents = async (batchSize = 50): Promise<number> => {
+  const cutoff = new Date(Date.now() - MONITORING_STUCK_AFTER_MS);
+  const stuck: Array<{ id: string; attempts: number }> = await db.monitoringEvent.findMany({
+    where: { status: "PROCESSING", updatedAt: { lte: cutoff } },
+    orderBy: { updatedAt: "asc" },
+    take: batchSize,
+    select: { id: true, attempts: true },
+  });
+
+  let recovered = 0;
+  for (const event of stuck) {
+    const exhausted = event.attempts >= 5;
+    const claimed = await db.monitoringEvent.updateMany({
+      where: { id: event.id, status: "PROCESSING", updatedAt: { lte: cutoff } },
+      data: { status: exhausted ? "DEAD_LETTER" : "FAILED", lastError: "Processing was interrupted" },
+    });
+    if (claimed.count !== 1 || exhausted) continue;
+    try {
+      await processMonitoringEvent(event.id);
+      recovered += 1;
+    } catch (error) {
+      console.error("[monitoring] recovery failed", {
+        eventId: event.id,
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
+    }
+  }
+  return recovered;
+};

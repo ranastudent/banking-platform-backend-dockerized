@@ -1,3 +1,4 @@
+import { assertCurrencyPrecision } from "../../utils/currencyPrecision";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../../config/prisma";
@@ -5,7 +6,7 @@ import { AppError } from "../../errors/AppError";
 import { ErrorCode } from "../../errors/errorCodes";
 import type { TreasuryFxInput } from "../schemas/treasury-fx.schema";
 
-export const executeAdminTreasuryFx = async (input:TreasuryFxInput,adminUserId:string,ipAddress?:string,userAgent?:string) => {
+export const executeAdminTreasuryFx = async (input:TreasuryFxInput,adminUserId:string,ipAddress?:string,userAgent?:string,idempotencyRecordId?:string) => {
   if(input.sourceCurrency===input.targetCurrency) throw new AppError("Source and target currencies must be different",400,ErrorCode.VALIDATION_ERROR);
   return prisma.$transaction(async tx=>{
     const [sourceCurrency,targetCurrency]=await Promise.all([
@@ -17,8 +18,9 @@ export const executeAdminTreasuryFx = async (input:TreasuryFxInput,adminUserId:s
       effectiveFrom:{lte:new Date()},OR:[{effectiveTo:null},{effectiveTo:{gt:new Date()}}]},orderBy:{version:"desc"}});
     if(!rate) throw new AppError("No active exchange rate exists for this currency pair",409,ErrorCode.CONFLICT);
     const sourceAmount=new Prisma.Decimal(input.sourceAmount);
+    assertCurrencyPrecision(sourceAmount,sourceCurrency);
     const appliedRate=rate.rate;
-    const targetAmount=sourceAmount.mul(appliedRate).toDecimalPlaces(targetCurrency.decimalPlaces,Prisma.Decimal.ROUND_HALF_UP);
+    const targetAmount=sourceAmount.mul(appliedRate).toDecimalPlaces(targetCurrency.decimalPlaces,Prisma.Decimal.ROUND_DOWN);
     const rows=await tx.$queryRaw<Array<{id:string;currency_code:string;available_reserve:Prisma.Decimal;minimum_reserve:Prisma.Decimal}>>`
       SELECT id,currency_code,available_reserve,minimum_reserve FROM currency_reserves
       WHERE currency_code IN (${input.sourceCurrency},${input.targetCurrency}) ORDER BY currency_code FOR UPDATE`;
@@ -46,9 +48,15 @@ export const executeAdminTreasuryFx = async (input:TreasuryFxInput,adminUserId:s
         sourceAmount:sourceAmount.toString(),targetAmount:targetAmount.toString(),rate:appliedRate.toString(),rateId:rate.id,reason:input.reason,
         sourceReserveBefore:source.available_reserve.toString(),sourceReserveAfter:sourceAfter.toString(),
         targetReserveBefore:target.available_reserve.toString(),targetReserveAfter:targetAfter.toString()}}});
-    return {transaction:{id:transaction.id,reference:transaction.reference,status:transaction.status},
+    const result={transaction:{id:transaction.id,reference:transaction.reference,status:transaction.status},
       source:{currency:input.sourceCurrency,before:source.available_reserve.toString(),decreased:sourceAmount.toString(),after:sourceAfter.toString()},
       target:{currency:input.targetCurrency,before:target.available_reserve.toString(),increased:targetAmount.toString(),after:targetAfter.toString()},
       exchangeRate:{rate:appliedRate.toString(),baseCurrency:input.sourceCurrency,quoteCurrency:input.targetCurrency,version:rate.version}};
+    if(idempotencyRecordId){
+      const completion=await tx.idempotencyRecord.updateMany({where:{id:idempotencyRecordId,userId:adminUserId,responseStatus:null},
+        data:{responseStatus:201,responseBody:result}});
+      if(completion.count!==1) throw new AppError("Unable to complete idempotency record",409,ErrorCode.CONFLICT);
+    }
+    return result;
   },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
 };

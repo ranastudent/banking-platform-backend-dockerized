@@ -118,6 +118,7 @@ export const changeAdminCurrencyStatus = async (
               quoteCurrency: code,
             },
           ],
+          AND: [{ OR: [{ effectiveTo: null }, { effectiveTo: { gt: new Date() } }] }],
         },
         select: {
           id: true,

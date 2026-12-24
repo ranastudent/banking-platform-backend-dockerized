@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-const amount = z.string().trim().regex(/^(?:0|[1-9]\\d*)(?:\\.\\d{1,8})?$/)
+const amount = z.string().trim().regex(/^(?:0|[1-9]\d*)(?:\.\d{1,8})?$/)
   .refine((v) => Number(v) > 0, "Amount must be greater than zero");
 
 export const customerFxSchema = z.object({

@@ -1,3 +1,4 @@
+import { assertCurrencyPrecision } from "../../utils/currencyPrecision";
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 
@@ -314,6 +315,8 @@ export const prepareTransfer = async (
       ErrorCode.CONFLICT,
     );
   }
+
+  assertCurrencyPrecision(amount, currency);
 
   /*
    * Stage 2H-C1
@@ -799,6 +802,109 @@ export const prepareTransfer = async (
         }
 
         /*
+         * Admin approval is bound to the original held transaction. Lock and
+         * verify it in this same financial transaction so duplicate reviews
+         * cannot execute the transfer twice.
+         */
+        if (riskApproval) {
+          const heldRows = await tx.$queryRaw<Array<{ id: string; status: string }>>`
+            SELECT id, status FROM transactions WHERE id = ${riskApproval.heldTransactionId} FOR UPDATE
+          `;
+          if (!heldRows[0] || heldRows[0].status !== "ON_HOLD") {
+            throw new AppError("Held transfer is no longer pending review", 409, ErrorCode.CONFLICT);
+          }
+          const heldDetails = await tx.transaction.findUnique({
+            where: { id: riskApproval.heldTransactionId },
+            select: { sourceAccountId: true, destinationAccountId: true, amount: true, currencyCode: true, riskAnalysis: { select: { reviewStatus: true } } },
+          });
+          if (
+            !heldDetails ||
+            heldDetails.sourceAccountId !== sender.id ||
+            heldDetails.destinationAccountId !== receiver.id ||
+            !heldDetails.amount.equals(amount) ||
+            heldDetails.currencyCode !== currency.code ||
+            heldDetails.riskAnalysis?.reviewStatus !== "PENDING"
+          ) {
+            throw new AppError("Approved transfer details do not match the held transfer", 409, ErrorCode.CONFLICT);
+          }
+        }
+
+        const closeHeldReview = async (
+          executed: { id: string; reference: string },
+          executedDecision: "APPROVED" | "PROCESSING",
+        ): Promise<void> => {
+          if (!riskApproval) return;
+          await tx.transaction.update({
+            where: { id: riskApproval.heldTransactionId },
+            data: { status: "CANCELLED" },
+          });
+          const heldRisk = await tx.riskAnalysis.update({
+            where: { transactionId: riskApproval.heldTransactionId },
+            data: { reviewStatus: "APPROVED" },
+          });
+          const executedRisk = await tx.riskAnalysis.create({
+            data: {
+              transactionId: executed.id,
+              riskScore: heldRisk.riskScore,
+              riskLevel: heldRisk.riskLevel,
+              decision: "HOLD",
+              reviewStatus: "APPROVED",
+              reasons: heldRisk.reasons as Prisma.InputJsonValue,
+              engineVersion: heldRisk.engineVersion,
+            },
+          });
+          await createDecisionExplanationWithClient(tx, {
+            transactionId: executed.id,
+            customerId: sender.user_id,
+            phase: "PHASE32",
+            source: "MANUAL_REVIEW",
+            decision: executedDecision,
+            riskAnalysisId: executedRisk.id,
+            reasons: heldRisk.reasons,
+            actorType: "ADMIN",
+            actorId: riskApproval.reviewerId,
+          });
+          const phase32Alert = await tx.fraudAlert.findFirst({
+            where: { transactionId: riskApproval.heldTransactionId, source: "PHASE32_RULE" },
+          });
+          if (phase32Alert && phase32Alert.status !== "FALSE_POSITIVE") {
+            await tx.fraudAlert.update({ where: { id: phase32Alert.id }, data: { status: "FALSE_POSITIVE", resolvedAt: new Date() } });
+            await tx.fraudAlertAudit.create({
+              data: { fraudAlertId: phase32Alert.id, actorId: riskApproval.reviewerId, action: "STATUS_CHANGED", fromStatus: phase32Alert.status, toStatus: "FALSE_POSITIVE", comment: riskApproval.comment ?? "Transfer approved after manual review." },
+            });
+          }
+          await createDecisionExplanationWithClient(tx, {
+            transactionId: riskApproval.heldTransactionId,
+            customerId: sender.user_id,
+            phase: "PHASE32",
+            source: "MANUAL_REVIEW",
+            decision: "CANCELLED",
+            riskAnalysisId: heldRisk.id,
+            ...(phase32Alert ? { fraudAlertId: phase32Alert.id } : {}),
+          });
+          await tx.riskReview.create({
+            data: {
+              riskAnalysisId: heldRisk.id,
+              reviewerId: riskApproval.reviewerId,
+              decision: "APPROVED",
+              ...(riskApproval.comment !== undefined ? { comment: riskApproval.comment } : {}),
+              ...(auditContext.requestId !== undefined ? { requestId: auditContext.requestId } : {}),
+            },
+          });
+          await writeAuditLog({
+            userId: riskApproval.reviewerId,
+            action: "RISK_TRANSFER_APPROVED",
+            resource: "TRANSACTION",
+            resourceId: riskApproval.heldTransactionId,
+            description: executedDecision === "APPROVED"
+              ? `Held transfer approved and executed as ${executed.reference}.`
+              : `Held transfer approved; ${executed.reference} awaits daily-limit approval.`,
+            ...auditContext,
+            metadata: { executedTransactionId: executed.id, comment: riskApproval.comment ?? null },
+          }, tx);
+        };
+
+        /*
          * 5. Enforce the daily outgoing transfer limit.
          * The sender's balance row is already locked FOR UPDATE, so another
          * transfer/withdrawal from this account must wait until this
@@ -901,6 +1007,10 @@ export const prepareTransfer = async (
             },
           });
 
+          // The held original must be closed in this same DB transaction,
+          // otherwise it could be approved (and reserved) a second time.
+          await closeHeldReview(pending, "PROCESSING");
+
           return {
             approvalRequired: true as const,
             transaction: { ...pending, amount: pending.amount.toString() },
@@ -909,34 +1019,6 @@ export const prepareTransfer = async (
             amount: amount.toString(),
             currency: currency.code,
           };
-        }
-
-        /*
-         * Admin approval is bound to the original held transaction. Lock and
-         * verify it in this same financial transaction so duplicate reviews
-         * cannot execute the transfer twice.
-         */
-        if (riskApproval) {
-          const heldRows = await tx.$queryRaw<Array<{ id: string; status: string }>>`
-            SELECT id, status FROM transactions WHERE id = ${riskApproval.heldTransactionId} FOR UPDATE
-          `;
-          if (!heldRows[0] || heldRows[0].status !== "ON_HOLD") {
-            throw new AppError("Held transfer is no longer pending review", 409, ErrorCode.CONFLICT);
-          }
-          const heldDetails = await tx.transaction.findUnique({
-            where: { id: riskApproval.heldTransactionId },
-            select: { sourceAccountId: true, destinationAccountId: true, amount: true, currencyCode: true, riskAnalysis: { select: { reviewStatus: true } } },
-          });
-          if (
-            !heldDetails ||
-            heldDetails.sourceAccountId !== sender.id ||
-            heldDetails.destinationAccountId !== receiver.id ||
-            !heldDetails.amount.equals(amount) ||
-            heldDetails.currencyCode !== currency.code ||
-            heldDetails.riskAnalysis?.reviewStatus !== "PENDING"
-          ) {
-            throw new AppError("Approved transfer details do not match the held transfer", 409, ErrorCode.CONFLICT);
-          }
         }
 
         /*
@@ -1355,74 +1437,7 @@ export const prepareTransfer = async (
           );
         }
 
-        if (riskApproval) {
-          await tx.transaction.update({
-            where: { id: riskApproval.heldTransactionId },
-            data: { status: "CANCELLED" },
-          });
-          const heldRisk = await tx.riskAnalysis.update({
-            where: { transactionId: riskApproval.heldTransactionId },
-            data: { reviewStatus: "APPROVED" },
-          });
-          const executedRisk = await tx.riskAnalysis.create({
-            data: {
-              transactionId: transaction.id,
-              riskScore: heldRisk.riskScore,
-              riskLevel: heldRisk.riskLevel,
-              decision: "HOLD",
-              reviewStatus: "APPROVED",
-              reasons: heldRisk.reasons as Prisma.InputJsonValue,
-              engineVersion: heldRisk.engineVersion,
-            },
-          });
-          await createDecisionExplanationWithClient(tx, {
-            transactionId: transaction.id,
-            customerId: sender.user_id,
-            phase: "PHASE32",
-            source: "MANUAL_REVIEW",
-            decision: "APPROVED",
-            riskAnalysisId: executedRisk.id,
-            reasons: heldRisk.reasons,
-            actorType: "ADMIN",
-            actorId: riskApproval.reviewerId,
-          });
-          const phase32Alert = await tx.fraudAlert.findFirst({
-            where: { transactionId: riskApproval.heldTransactionId, source: "PHASE32_RULE" },
-          });
-          if (phase32Alert && phase32Alert.status !== "FALSE_POSITIVE") {
-            await tx.fraudAlert.update({ where: { id: phase32Alert.id }, data: { status: "FALSE_POSITIVE", resolvedAt: new Date() } });
-            await tx.fraudAlertAudit.create({
-              data: { fraudAlertId: phase32Alert.id, actorId: riskApproval.reviewerId, action: "STATUS_CHANGED", fromStatus: phase32Alert.status, toStatus: "FALSE_POSITIVE", comment: riskApproval.comment ?? "Transfer approved after manual review." },
-            });
-          }
-          await createDecisionExplanationWithClient(tx, {
-            transactionId: riskApproval.heldTransactionId,
-            customerId: sender.user_id,
-            phase: "PHASE32",
-            source: "MANUAL_REVIEW",
-            decision: "CANCELLED",
-            riskAnalysisId: heldRisk.id,
-            ...(phase32Alert ? { fraudAlertId: phase32Alert.id } : {}),
-          });
-          await tx.riskReview.create({
-            data: {
-              riskAnalysisId: heldRisk.id,
-              reviewerId: riskApproval.reviewerId,
-              decision: "APPROVED",
-              ...(riskApproval.comment !== undefined ? { comment: riskApproval.comment } : {}),
-              ...(auditContext.requestId !== undefined ? { requestId: auditContext.requestId } : {}),
-            },
-          });
-          await writeAuditLog({
-            userId: riskApproval.reviewerId,
-            action: "RISK_TRANSFER_APPROVED",
-            resource: "TRANSACTION",
-            resourceId: riskApproval.heldTransactionId,
-            description: `Held transfer approved and executed as ${transaction.reference}.`,
-            ...auditContext,
-            metadata: { executedTransactionId: transaction.id, comment: riskApproval.comment ?? null },
-          }, tx);
-        }
+        await closeHeldReview(transaction, "APPROVED");
 
         /*
          * Phase 23: transactional outbox.

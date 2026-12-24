@@ -620,7 +620,7 @@ describe("ADMIN Exchange Rate Create Authorization", () => {
     expect(secondResponse.body.error.code).toBe("CONFLICT");
   });
 
-  it("should deactivate the previous active version when creating a new active version", async () => {
+  it("should end the previous version when the new version starts", async () => {
     const admin = await createTestUser("ADMIN");
     const { baseCurrency, quoteCurrency } =
       await createCurrencyPair();
@@ -686,8 +686,9 @@ describe("ADMIN Exchange Rate Create Authorization", () => {
         },
       });
 
-    expect(previousRate?.status).toBe("INACTIVE");
-    expect(previousRate?.effectiveTo).not.toBeNull();
+    // The new rate starts later, so the previous one stays active until then.
+    expect(previousRate?.status).toBe("ACTIVE");
+    expect(previousRate?.effectiveTo).toEqual(newRate?.effectiveFrom);
 
     expect(newRate?.status).toBe("ACTIVE");
     expect(newRate?.version).toBe(2);

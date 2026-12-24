@@ -1,9 +1,15 @@
-import type { RiskAssessment, RiskContext, RiskRule } from "./risk.types";
+import type { RiskAssessment, RiskContext, RiskLevel, RiskReason, RiskRule } from "./risk.types";
 import { LargeTransferRule } from "./rules/large-transfer.rule";
 import { VelocityRule } from "./rules/velocity.rule";
 import { NewBeneficiaryRule } from "./rules/new-beneficiary.rule";
 import { FailedAttemptsRule } from "./rules/failed-attempts.rule";
 import { UnusualPatternRule } from "./rules/unusual-pattern.rule";
+
+const severityFromPoints = (points: number): "LOW" | "MEDIUM" | "HIGH" => {
+  if (points >= 35) return "HIGH";
+  if (points >= 20) return "MEDIUM";
+  return "LOW";
+};
 
 export class RuleBasedRiskEngine {
   constructor(
@@ -15,19 +21,30 @@ export class RuleBasedRiskEngine {
       new UnusualPatternRule(),
     ],
     private readonly holdThreshold = 60,
+    private readonly mediumThreshold = 35,
   ) {}
 
   async assess(context: RiskContext): Promise<RiskAssessment> {
     const results = await Promise.all(this.rules.map((rule) => rule.evaluate(context)));
-    const reasons = results.flatMap((result) => result.matched && result.reason ? [result.reason] : []);
+    const reasons: RiskReason[] = results
+      .flatMap((result) =>
+        result.matched && result.reason
+          ? [{ ...result.reason, severity: result.reason.severity ?? severityFromPoints(result.points) }]
+          : [],
+      )
+      .sort((a, b) => b.points - a.points);
+
     const score = Math.min(100, results.reduce((total, result) => total + result.points, 0));
-    const high = score >= this.holdThreshold;
+    const level: RiskLevel =
+      score >= this.holdThreshold ? "HIGH" : score >= this.mediumThreshold ? "MEDIUM" : "LOW";
+
     return {
       score,
-      level: high ? "HIGH" : "LOW",
-      decision: high ? "HOLD" : "APPROVE",
+      level,
+      decision: score >= this.holdThreshold ? "HOLD" : "APPROVE",
+      primaryReasonCode: reasons[0]?.ruleId ?? null,
       reasons,
-      engineVersion: "rules-v1",
+      engineVersion: "rules-v1.1",
     };
   }
 }

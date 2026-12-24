@@ -1,3 +1,7 @@
+import { registerConfiguredDepositAdapters } from "../deposits/providers/register-configured";
+import { registerConfiguredExternalTransferAdapters } from "../transaction/providers/register-external-transfer";
+import { reconcileStuckExternalTransfers } from "../transaction/services/external-beneficiary-transfer.service";
+import { recoverStuckMonitoringEvents } from "../monitoring/services/monitoring-processing.service";
 import { Worker, type Job } from "bullmq";
 import { prisma } from "../config/prisma";
 import { env } from "../config/env";
@@ -71,7 +75,25 @@ const createWorker = (): Worker<BackgroundJobData, void, BackgroundJobName> => {
 
 let depositReconciliationTimer: NodeJS.Timeout | null = null;
 let withdrawalExpiryTimer: NodeJS.Timeout | null = null;
+let stuckWorkTimer: NodeJS.Timeout | null = null;
 let shuttingDown = false;
+
+const recoverStuckWork = async (): Promise<void> => {
+  const tasks = [
+    ["external_transfer", reconcileStuckExternalTransfers],
+    ["monitoring", recoverStuckMonitoringEvents],
+  ] as const;
+  for (const [name, task] of tasks) {
+    try {
+      const count = await task();
+      if (count > 0) logger.info(`${name}.recovery.completed`, { count });
+    } catch (error) {
+      logger.error(`${name}.recovery.failed`, {
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
+    }
+  }
+};
 const shutdownWorker = async (signal: string): Promise<void> => {
   if (shuttingDown) return;
   shuttingDown = true;
@@ -83,6 +105,10 @@ const shutdownWorker = async (signal: string): Promise<void> => {
   if (depositReconciliationTimer) {
     clearInterval(depositReconciliationTimer);
     depositReconciliationTimer = null;
+  }
+  if (stuckWorkTimer) {
+    clearInterval(stuckWorkTimer);
+    stuckWorkTimer = null;
   }
   if (worker) await cleanup("worker", () => worker!.close());
   if (workerConnection && workerConnection.status !== "end") await cleanup("worker Redis", () => workerConnection!.quit());
@@ -102,6 +128,9 @@ process.once("SIGINT", () => void shutdownWorker("SIGINT"));
 const start = async (): Promise<void> => {
   // Do not construct the Worker until Prisma is connected: BullMQ may start
   // consuming as soon as the Worker instance is created.
+  // The sweeps below call providers, so the worker needs the adapters too.
+  registerConfiguredDepositAdapters();
+  registerConfiguredExternalTransferAdapters();
   await prisma.$connect();
   if (shuttingDown) return;
   worker = createWorker();
@@ -136,6 +165,9 @@ const start = async (): Promise<void> => {
     });
   }, 5 * 60 * 1000);
   depositReconciliationTimer.unref();
+  stuckWorkTimer = setInterval(() => void recoverStuckWork(), 60 * 1000);
+  stuckWorkTimer.unref();
+  void recoverStuckWork();
   // Release expired withdrawal holds every minute. The DB sweep uses row
   // locks and conditional status transitions, so multiple worker replicas
   // can safely execute it concurrently.

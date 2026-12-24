@@ -13,6 +13,8 @@ export type NotificationType =
   | "DEPOSIT_SUCCESS"
   | "WITHDRAWAL_SUCCESS"
   | "ACCOUNT_BLOCKED"
+  | "TRANSACTION"
+  | "TRANSACTION_SUCCESS"
   | "SECURITY_ALERT";
 
 export type NotificationEventPayload = {
@@ -55,12 +57,14 @@ export const isTransferCommittedPayload = (
   "transactionId" in value &&
   "actorUserId" in value;
 
-const notificationTypes: readonly NotificationType[] = [
+export const notificationTypes: readonly NotificationType[] = [
   "TRANSFER_SUCCESS",
   "TRANSFER_FAILED",
   "DEPOSIT_SUCCESS",
   "WITHDRAWAL_SUCCESS",
   "ACCOUNT_BLOCKED",
+  "TRANSACTION",
+  "TRANSACTION_SUCCESS",
   "SECURITY_ALERT",
 ];
 

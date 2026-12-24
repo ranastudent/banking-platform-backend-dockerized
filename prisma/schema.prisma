@@ -9,6 +9,7 @@ datasource db {
 enum OutboxEventStatus {
   PENDING
   PUBLISHED
+  FAILED
 }
 
 enum DepositKind {
@@ -931,6 +932,7 @@ model BackgroundReport {
 
 enum RiskLevel {
   LOW
+  MEDIUM
   HIGH
 }
 

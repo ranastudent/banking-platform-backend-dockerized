@@ -25,6 +25,8 @@ export const withdrawalSchema = z
         "Currency must contain exactly 3 letters",
       )
       .transform((value) => value.toUpperCase()),
+
+    otp: z.string().trim().regex(/^\d{6}$/, "OTP must be 6 digits").optional(),
   })
   .strict();
 

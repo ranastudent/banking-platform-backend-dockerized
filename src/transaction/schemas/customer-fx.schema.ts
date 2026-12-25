@@ -8,5 +8,6 @@ export const customerFxSchema = z.object({
   sourceCurrency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/),
   targetCurrency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/),
   sourceAmount: amount,
+  otp: z.string().trim().regex(/^\d{6}$/, "OTP must be 6 digits").optional(),
 });
 export type CustomerFxInput = z.infer<typeof customerFxSchema>;

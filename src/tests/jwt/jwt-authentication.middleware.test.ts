@@ -1,15 +1,17 @@
 import "../setup";
-import {
-  describe,
-  expect,
-  it,
-} from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 
 import { authenticate } from "../../middleware/authenticate";
 import { env } from "../../config/env";
 import type { AuthUser } from "../../types/auth";
+
+// These tests use identities that are not in the database, so the live
+// status lookup returns what the token says. Blocking is tested separately.
+vi.mock("../../auth/utils/currentUser", () => ({
+  loadCurrentUser: async (user: { status: string; role: string }) => user,
+}));
 
 describe("JWT Authentication Middleware", () => {
   const user: AuthUser = {
@@ -69,7 +71,7 @@ describe("JWT Authentication Middleware", () => {
       },
     );
 
-  it("should reject a request without an Authorization header", () => {
+  it("should reject a request without an Authorization header", async () => {
     const request = createRequest();
     const response = createResponse();
     const next = createNext();
@@ -81,7 +83,7 @@ describe("JWT Authentication Middleware", () => {
     expect(request.user).toBeUndefined();
   });
 
-  it("should reject an invalid Authorization header format", () => {
+  it("should reject an invalid Authorization header format", async () => {
     const request = createRequest("InvalidToken");
     const response = createResponse();
     const next = createNext();
@@ -93,7 +95,7 @@ describe("JWT Authentication Middleware", () => {
     expect(request.user).toBeUndefined();
   });
 
-  it("should reject an Authorization header without a token", () => {
+  it("should reject an Authorization header without a token", async () => {
     const request = createRequest("Bearer");
     const response = createResponse();
     const next = createNext();
@@ -105,7 +107,7 @@ describe("JWT Authentication Middleware", () => {
     expect(request.user).toBeUndefined();
   });
 
-  it("should reject an invalid access token", () => {
+  it("should reject an invalid access token", async () => {
     const request = createRequest(
       "Bearer invalid.jwt.token",
     );
@@ -119,7 +121,7 @@ describe("JWT Authentication Middleware", () => {
     expect(request.user).toBeUndefined();
   });
 
-  it("should reject an expired access token", () => {
+  it("should reject an expired access token", async () => {
     const expiredToken = jwt.sign(
       {
         sub: user.id,
@@ -146,7 +148,7 @@ describe("JWT Authentication Middleware", () => {
     expect(request.user).toBeUndefined();
   });
 
-  it("should reject a refresh token used as an access token", () => {
+  it("should reject a refresh token used as an access token", async () => {
     const refreshToken = createRefreshToken();
 
     const request = createRequest(
@@ -162,7 +164,7 @@ describe("JWT Authentication Middleware", () => {
     expect(request.user).toBeUndefined();
   });
 
-  it("should reject a token signed with the wrong secret", () => {
+  it("should reject a token signed with the wrong secret", async () => {
     const wrongSecretToken = jwt.sign(
       {
         sub: user.id,
@@ -189,7 +191,7 @@ describe("JWT Authentication Middleware", () => {
     expect(request.user).toBeUndefined();
   });
 
-  it("should authenticate a valid access token", () => {
+  it("should authenticate a valid access token", async () => {
     const accessToken = createAccessToken();
 
     const request = createRequest(
@@ -204,13 +206,14 @@ describe("JWT Authentication Middleware", () => {
     };
 
     authenticate(request, response, next);
+    await new Promise((resolve) => setImmediate(resolve));
 
     expect(nextCalled).toBe(true);
 
     expect(request.user).toEqual(user);
   });
 
-  it("should correctly attach authenticated user to req.user", () => {
+  it("should correctly attach authenticated user to req.user", async () => {
     const accessToken = createAccessToken();
 
     const request = createRequest(
@@ -223,6 +226,7 @@ describe("JWT Authentication Middleware", () => {
       response,
       createNext(),
     );
+    await new Promise((resolve) => setImmediate(resolve));
 
     expect(request.user).toBeDefined();
     expect(request.user?.id).toBe(user.id);

@@ -165,6 +165,40 @@ const appendAndCondition = (
   ];
 };
 
+/**
+ * Matches every transaction that touches one of the accounts.
+ *
+ * A single OR over source, destination, legs and ledger entries makes
+ * PostgreSQL scan the whole transactions table. Instead, the few transactions
+ * that are linked ONLY through a leg or ledger entry are looked up first (by
+ * account index); the remaining OR is then fully index-backed.
+ */
+const accountActivityCondition = async (
+  accountIds: string[],
+): Promise<Prisma.TransactionWhereInput> => {
+  const ids = Prisma.sql`ARRAY[${Prisma.join(accountIds)}]::uuid[]`;
+  const linkedOnly = await prisma.$queryRaw<Array<{ id: string }>>`
+    SELECT t.id
+    FROM (
+      SELECT transaction_id FROM transaction_legs WHERE account_id = ANY(${ids})
+      UNION
+      SELECT transaction_id FROM ledger_entries WHERE account_id = ANY(${ids})
+    ) AS linked
+    JOIN transactions t ON t.id = linked.transaction_id
+    WHERE (t.source_account_id = ANY(${ids})) IS NOT TRUE
+      AND (t.destination_account_id = ANY(${ids})) IS NOT TRUE
+  `;
+
+  const conditions: Prisma.TransactionWhereInput[] = [
+    { sourceAccountId: { in: accountIds } },
+    { destinationAccountId: { in: accountIds } },
+  ];
+  if (linkedOnly.length > 0) {
+    conditions.push({ id: { in: linkedOnly.map((row) => row.id) } });
+  }
+  return { OR: conditions };
+};
+
 // ============================================================
 // SERVICE
 // ============================================================
@@ -340,40 +374,7 @@ export const getTransactionHistory = async (
       };
     }
 
-    const ownershipConditions: Prisma.TransactionWhereInput[] = [
-      {
-        sourceAccountId: {
-          in: accountIds,
-        },
-      },
-      {
-        destinationAccountId: {
-          in: accountIds,
-        },
-      },
-      {
-        legs: {
-          some: {
-            accountId: {
-              in: accountIds,
-            },
-          },
-        },
-      },
-      {
-        ledgerEntries: {
-          some: {
-            accountId: {
-              in: accountIds,
-            },
-          },
-        },
-      },
-    ];
-
-    appendAndCondition(where, {
-      OR: ownershipConditions,
-    });
+    appendAndCondition(where, await accountActivityCondition(accountIds));
   }
 
   // ----------------------------------------------------------
@@ -453,34 +454,9 @@ export const getTransactionHistory = async (
       }
     }
 
-    const accountCondition: Prisma.TransactionWhereInput = {
-      OR: [
-        {
-          sourceAccountId: query.accountId,
-        },
-        {
-          destinationAccountId: query.accountId,
-        },
-        {
-          legs: {
-            some: {
-              accountId: query.accountId,
-            },
-          },
-        },
-        {
-          ledgerEntries: {
-            some: {
-              accountId: query.accountId,
-            },
-          },
-        },
-      ],
-    };
-
     appendAndCondition(
       where,
-      accountCondition,
+      await accountActivityCondition([query.accountId]),
     );
   }
 

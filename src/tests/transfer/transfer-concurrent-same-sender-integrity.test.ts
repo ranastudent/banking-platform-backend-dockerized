@@ -43,6 +43,11 @@ afterEach(async () => {
         where: { transactionId: { in: transactionIds } },
       });
 
+      await prisma.transactionDecisionExplanation.deleteMany({
+        where: { transaction: { is: {
+        id: { in: transactionIds },
+      } } },
+      });
       await prisma.transaction.deleteMany({
       where: {
         id: { in: transactionIds },

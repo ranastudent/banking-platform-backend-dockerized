@@ -57,6 +57,14 @@ describe("Authentication - Registration OTP Integration", () => {
 
         // The account may be referenced by transactions created during
         // registration/verification; remove those rows before account cleanup.
+        await prisma.transactionDecisionExplanation.deleteMany({
+          where: { transaction: { is: {
+            OR: [
+              { sourceAccountId: { in: accountIds } },
+              { destinationAccountId: { in: accountIds } },
+            ],
+          } } },
+        });
         await prisma.transaction.deleteMany({
           where: {
             OR: [
@@ -110,7 +118,7 @@ describe("Authentication - Registration OTP Integration", () => {
 
     const invalidResponse = await request(app)
       .post("/api/v1/auth/verify-email")
-      .send({ email, otp: "000000" });
+      .send({ email, otp: "000000", password: "StrongPassword123!" });
     expect(invalidResponse.status).toBe(400);
 
     const userAfterInvalidOtp = await prisma.user.findUnique({ where: { email } });
@@ -118,7 +126,7 @@ describe("Authentication - Registration OTP Integration", () => {
 
     const validResponse = await request(app)
       .post("/api/v1/auth/verify-email")
-      .send({ email, otp: registrationOtp });
+      .send({ email, otp: registrationOtp, password: "StrongPassword123!" });
     expect(validResponse.status).toBe(200);
     expect(validResponse.body.success).toBe(true);
     expect(validResponse.body.data).toMatchObject({

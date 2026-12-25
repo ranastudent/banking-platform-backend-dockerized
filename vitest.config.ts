@@ -17,6 +17,13 @@ if (existsSync(testEnvPath)) {
   throw new Error("Provide .env.test locally or inject DATABASE_URL and REDIS_URL through Docker Compose.");
 }
 
+// Test defaults, applied after .env.test so that file can still override them.
+// The mock provider is off unless enabled; older tests move money without OTP.
+process.env.PAYMENT_SIMULATOR_ENABLED ??= "true";
+process.env.TRANSACTION_OTP_REQUIRED ??= "false";
+process.env.DEPOSIT_EXTERNAL_ENABLED ??= "true";
+process.env.PAYMENT_PROVIDER_MODE ??= "mock";
+
 export default defineConfig({
   test: {
     // Never run compiled copies of tests from dist alongside src tests.

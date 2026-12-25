@@ -1,4 +1,5 @@
 import { assertCurrencyPrecision } from "../../utils/currencyPrecision";
+import { assertCustomerActive } from "../../utils/assertCustomerActive";
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 
@@ -120,12 +121,13 @@ const resolveAccountsByNumber = async (
 
 /* Account lock */
 
-const lockAccountByNumber = async (
+const lockAccountsByNumber = async (
   tx: Prisma.TransactionClient,
-  accountNumber: string,
-): Promise<LockedAccount> => {
+  accountNumbers: string[],
+): Promise<LockedAccount[]> => {
   const start = performance.now();
 
+  // One round trip for both accounts, locked in a fixed order.
   const rows = await tx.$queryRaw<LockedAccount[]>`
     SELECT
       id,
@@ -134,28 +136,19 @@ const lockAccountByNumber = async (
       account_type,
       status
     FROM accounts
-    WHERE account_number = ${accountNumber}
+    WHERE account_number IN (${Prisma.join(accountNumbers)})
+    ORDER BY account_number
     FOR SHARE
   `;
 
-  perfLog("account share lock completed", {
-    accountNumber,
+  perfLog("account share locks completed", {
+    accountNumbers,
     durationMs: Number(
       (performance.now() - start).toFixed(2),
     ),
   });
 
-  const account = rows[0];
-
-  if (!account) {
-    throw new AppError(
-      "Account not found",
-      404,
-      ErrorCode.RESOURCE_NOT_FOUND,
-    );
-  }
-
-  return account;
+  return rows;
 };
 
 /* Stage 2H-B: single-query balance locking */
@@ -648,13 +641,9 @@ export const prepareTransfer = async (
           input.receiverAccount,
         ].sort();
 
-        const lockedAccounts = await Promise.all(
-          orderedAccounts.map((accountNumber) =>
-            lockAccountByNumber(
-              tx,
-              accountNumber,
-            ),
-          ),
+        const lockedAccounts = await lockAccountsByNumber(
+          tx,
+          orderedAccounts,
         );
 
         perfLog(
@@ -919,6 +908,10 @@ export const prepareTransfer = async (
             ? { excludeTransactionId: riskApproval.heldTransactionId }
             : {}),
         });
+
+        // An admin can approve a held transfer long after the customer was
+        // blocked. The daily-limit check has already locked this user row.
+        await assertCustomerActive(tx, sender.user_id);
 
         if (requiresDailyLimitApproval) {
           // Reserve funds immediately: available -> locked. This transaction

@@ -247,6 +247,8 @@ model User {
   role                     UserRole                 @default(CUSTOMER)
   status                   UserStatus               @default(INACTIVE)
   emailVerifiedAt          DateTime?                @map("email_verified_at")
+  failedLoginAttempts      Int                      @default(0) @map("failed_login_attempts")
+  lockedUntil              DateTime?                @map("locked_until")
   createdAt                DateTime                 @default(now()) @map("created_at")
   updatedAt                DateTime                 @updatedAt @map("updated_at")
   accounts                 Account[]

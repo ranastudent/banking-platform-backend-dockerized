@@ -1,3 +1,4 @@
+import { isMockPaymentSimulatorEnabled } from "../../config/simulator";
 import { registerDepositProviderAdapter } from "./provider.registry";
 import { bkashAdapter } from "./adapters/bkash.adapter";
 import { wiseAdapter } from "./adapters/wise.adapter";
@@ -12,10 +13,8 @@ import { createMockDepositAdapters } from "./adapters/mock.adapter";
 export const registerConfiguredDepositAdapters = (): void => {
   const has = (...keys: string[]) => keys.every((key) => Boolean(process.env[key]?.trim()));
   const mode = (process.env.PAYMENT_PROVIDER_MODE || "mock").trim().toLowerCase();
-  const simulatorEnabled = (process.env.PAYMENT_SIMULATOR_ENABLED || "true").toLowerCase() === "true";
-  const isProduction = (process.env.NODE_ENV || "development") === "production";
 
-  if (mode === "mock" && simulatorEnabled && !isProduction) {
+  if (isMockPaymentSimulatorEnabled()) {
     for (const adapter of createMockDepositAdapters()) registerDepositProviderAdapter(adapter);
     return;
   }

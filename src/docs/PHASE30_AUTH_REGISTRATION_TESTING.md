@@ -36,7 +36,7 @@ Registration creates the user with `status: INACTIVE` and `emailVerifiedAt: null
 
 ## 3. Verify the email
 
-The current route is `POST /api/v1/auth/verify-email`. Check its Swagger request schema and submit the same email plus the OTP received by email. The OTP expires after 10 minutes and has a maximum of five failed attempts. A successful verification sets `emailVerifiedAt` and changes the account status to `ACTIVE`.
+The current route is `POST /api/v1/auth/verify-email`. Check its Swagger request schema and submit the same email, the OTP received by email, and the password chosen at registration. The OTP expires after 10 minutes and has a maximum of five failed attempts. A successful verification sets `emailVerifiedAt` and changes the account status to `ACTIVE`.
 
 If the email does not arrive, check SMTP configuration and backend logs. Do not manually mark a production account verified or expose an OTP in logs. The current route list does not include a resend-OTP endpoint; do not assume one exists.
 

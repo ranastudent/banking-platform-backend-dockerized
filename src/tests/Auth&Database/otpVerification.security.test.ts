@@ -61,6 +61,7 @@ describe("OTP Verification Security", () => {
     await verifyEmail({
       email,
       otp,
+      password,
     });
 
     const updatedOtp = await prisma.emailVerificationOtp.findUnique({
@@ -78,6 +79,7 @@ describe("OTP Verification Security", () => {
       verifyEmail({
         email,
         otp,
+        password,
       }),
     ).rejects.toMatchObject({
       statusCode: 409,
@@ -118,6 +120,7 @@ describe("OTP Verification Security", () => {
       verifyEmail({
         email,
         otp: oldOtp,
+        password,
       }),
     ).rejects.toMatchObject({
       statusCode: 400,
@@ -127,6 +130,7 @@ describe("OTP Verification Security", () => {
     const result = await verifyEmail({
       email,
       otp: newOtp,
+      password,
     });
 
     expect(result.status).toBe("ACTIVE");
@@ -174,6 +178,7 @@ describe("OTP Verification Security", () => {
       verifyEmail({
         email,
         otp: "654321",
+        password,
       }),
     ).rejects.toMatchObject({
       statusCode: 400,
@@ -216,6 +221,7 @@ describe("OTP Verification Security", () => {
         verifyEmail({
           email,
           otp: wrongOtp,
+          password,
         }),
       ).rejects.toMatchObject({
         statusCode: 400,
@@ -240,6 +246,7 @@ describe("OTP Verification Security", () => {
       verifyEmail({
         email,
         otp: correctOtp,
+        password,
       }),
     ).rejects.toMatchObject({
       statusCode: 400,

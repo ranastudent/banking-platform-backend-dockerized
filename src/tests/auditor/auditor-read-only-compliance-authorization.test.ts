@@ -1,11 +1,17 @@
 import "../setup";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import jwt from "jsonwebtoken";
 import crypto from "node:crypto";
 
 import app from "../../app";
 import { env } from "../../config/env";
+
+// These tests use identities that are not in the database, so the live
+// status lookup returns what the token says. Blocking is tested separately.
+vi.mock("../../auth/utils/currentUser", () => ({
+  loadCurrentUser: async (user: { status: string; role: string }) => user,
+}));
 
 const createAuditorAccessToken = () => {
   return jwt.sign(

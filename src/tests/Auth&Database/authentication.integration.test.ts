@@ -64,6 +64,9 @@ describe("Authentication Integration", () => {
     if (transactionIds.length > 0) {
       await prisma.ledgerEntry.deleteMany({ where: { transactionId: { in: transactionIds } } });
       await prisma.transactionLeg.deleteMany({ where: { transactionId: { in: transactionIds } } });
+      await prisma.transactionDecisionExplanation.deleteMany({
+        where: { transaction: { is: { id: { in: transactionIds } } } },
+      });
       await prisma.transaction.deleteMany({ where: { id: { in: transactionIds } } });
     }
     await prisma.accountBalance.deleteMany({ where: { accountId: { in: accountIds } } });
@@ -170,6 +173,7 @@ describe("Authentication Integration", () => {
       .send({
         email,
         otp: registrationOtp,
+        password,
       });
 
     expect(verifyResponse.status).toBe(200);
@@ -343,10 +347,21 @@ describe("Authentication Integration", () => {
     // STEP 13: Logout
     // ----------------------------------------------------------
 
+    // Reusing the old token ended every session, including the rotated one.
+    const afterReuse = await request(app)
+      .post("/api/v1/auth/refresh")
+      .send({ refreshToken: rotatedRefreshToken });
+    expect(afterReuse.status).toBe(401);
+
+    const secondLogin = await request(app)
+      .post("/api/v1/auth/login")
+      .send({ email, password });
+    const logoutToken = secondLogin.body.data.refreshToken;
+
     const logoutResponse = await request(app)
       .post("/api/v1/auth/logout")
       .send({
-        refreshToken: rotatedRefreshToken,
+        refreshToken: logoutToken,
       });
 
     expect(logoutResponse.status).toBe(200);
@@ -485,6 +500,7 @@ describe("Authentication Integration", () => {
       .send({
         email,
         otp: invalidOtp,
+        password,
       });
 
     expect(verifyResponse.status).toBe(400);

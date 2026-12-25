@@ -7,12 +7,14 @@ const {
   mockAccountFindMany,
   mockAccountFindFirst,
   mockPrismaTransaction,
+  mockQueryRaw,
 } = vi.hoisted(() => ({
   mockFindMany: vi.fn(),
   mockCount: vi.fn(),
   mockAccountFindMany: vi.fn(),
   mockAccountFindFirst: vi.fn(),
   mockPrismaTransaction: vi.fn(),
+  mockQueryRaw: vi.fn(),
 }));
 
 vi.mock("../../config/prisma.ts", () => ({
@@ -26,6 +28,7 @@ vi.mock("../../config/prisma.ts", () => ({
       findFirst: mockAccountFindFirst,
     },
     $transaction: mockPrismaTransaction,
+    $queryRaw: mockQueryRaw,
   },
 }));
 
@@ -72,6 +75,7 @@ describe("getTransactionHistory", () => {
     vi.clearAllMocks();
     mockFindMany.mockResolvedValue([]);
     mockCount.mockResolvedValue(0);
+    mockQueryRaw.mockResolvedValue([]);
     mockAccountFindMany.mockResolvedValue([
       { id: accountId },
       { id: secondAccountId },
@@ -254,10 +258,8 @@ describe("getTransactionHistory", () => {
           AND: expect.arrayContaining([
             {
               OR: [
-                { sourceAccountId: accountId },
-                { destinationAccountId: accountId },
-                { legs: { some: { accountId } } },
-                { ledgerEntries: { some: { accountId } } },
+                { sourceAccountId: { in: [accountId] } },
+                { destinationAccountId: { in: [accountId] } },
               ],
             },
           ]),
@@ -269,6 +271,9 @@ describe("getTransactionHistory", () => {
     });
 
     it("matches accounts used in transactions, legs, or ledger entries", async () => {
+      // Transactions linked to the account only through a leg or ledger entry.
+      mockQueryRaw.mockResolvedValue([{ id: "linked-only-transaction" }]);
+
       await getOffsetHistory(adminUser, { page: 1, limit: 20, accountId });
 
       const where = mockFindMany.mock.calls[0]?.[0].where;
@@ -276,10 +281,9 @@ describe("getTransactionHistory", () => {
       expect(where.AND).toEqual([
         {
           OR: [
-            { sourceAccountId: accountId },
-            { destinationAccountId: accountId },
-            { legs: { some: { accountId } } },
-            { ledgerEntries: { some: { accountId } } },
+            { sourceAccountId: { in: [accountId] } },
+            { destinationAccountId: { in: [accountId] } },
+            { id: { in: ["linked-only-transaction"] } },
           ],
         },
       ]);

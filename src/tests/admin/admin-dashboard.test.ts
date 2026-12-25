@@ -21,6 +21,12 @@ import app from "../../app";
 import { env } from "../../config/env";
 import { getAdminDashboard } from "../../admin/services/dashboard.service";
 
+// These tests use identities that are not in the database, so the live
+// status lookup returns what the token says. Blocking is tested separately.
+vi.mock("../../auth/utils/currentUser", () => ({
+  loadCurrentUser: async (user: { status: string; role: string }) => user,
+}));
+
 const transactionGroups = () => [
   { type: "DEPOSIT", status: "COMPLETED", currencyCode: "BDT", _count: { _all: 2 }, _sum: { amount: new Prisma.Decimal("1000") } },
   { type: "EXTERNAL_DEPOSIT", status: "COMPLETED", currencyCode: "BDT", _count: { _all: 1 }, _sum: { amount: new Prisma.Decimal("500") } },

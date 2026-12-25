@@ -49,6 +49,12 @@ export const requestPasswordResetOtp = async (
     return GENERIC_REQUEST_RESPONSE;
   }
 
+  const recentOtp = await prisma.passwordResetOtp.findFirst({
+    where: { userId: user.id, createdAt: { gte: new Date(Date.now() - 60_000) } },
+    select: { id: true },
+  });
+  if (recentOtp) return GENERIC_REQUEST_RESPONSE;
+
   const otp = generateOtp();
   const otpHash = await hashOtp(otp);
   const now = new Date();
@@ -117,18 +123,19 @@ export const verifyPasswordResetOtp = async (
     throw new AppError("Invalid or expired password reset OTP", 400, ErrorCode.BAD_REQUEST);
   }
 
-  const isValid = await compareOtp(input.otp, otpRecord.otpHash);
-  if (!isValid) {
-    await prisma.passwordResetOtp.updateMany({
-      where: {
-        id: otpRecord.id,
-        consumedAt: null,
-        verifiedAt: null,
-        attempts: { lt: MAX_OTP_ATTEMPTS },
-        expiresAt: { gt: now },
-      },
-      data: { attempts: { increment: 1 } },
-    });
+  // Count the attempt atomically BEFORE checking the code, so parallel guesses
+  // cannot get past the limit.
+  const attempt = await prisma.passwordResetOtp.updateMany({
+    where: {
+      id: otpRecord.id,
+      consumedAt: null,
+      verifiedAt: null,
+      attempts: { lt: MAX_OTP_ATTEMPTS },
+      expiresAt: { gt: now },
+    },
+    data: { attempts: { increment: 1 } },
+  });
+  if (attempt.count !== 1 || !(await compareOtp(input.otp, otpRecord.otpHash))) {
     throw new AppError("Invalid or expired password reset OTP", 400, ErrorCode.BAD_REQUEST);
   }
 
@@ -143,7 +150,7 @@ export const verifyPasswordResetOtp = async (
         userId: user.id,
         consumedAt: null,
         verifiedAt: null,
-        attempts: { lt: MAX_OTP_ATTEMPTS },
+        attempts: { lte: MAX_OTP_ATTEMPTS },
         expiresAt: { gt: now },
       },
       data: { verifiedAt: now, consumedAt: now },
@@ -209,7 +216,7 @@ export const resetPassword = async (
 
     await tx.user.update({
       where: { id: resetRecord.userId },
-      data: { passwordHash },
+      data: { passwordHash, failedLoginAttempts: 0, lockedUntil: null },
     });
 
     await tx.refreshToken.updateMany({

@@ -1,3 +1,4 @@
+import { isMockPaymentSimulatorEnabled } from "../../config/simulator";
 import type { Request, Response } from "express";
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
@@ -17,9 +18,7 @@ const requireUser = (req: Request): AuthUser => {
 
 const ensureSimulator = (): void => {
   if (
-    process.env.NODE_ENV === "production" ||
-    (process.env.PAYMENT_SIMULATOR_ENABLED || "true").toLowerCase() !== "true" ||
-    (process.env.PAYMENT_PROVIDER_MODE || "mock").toLowerCase() !== "mock"
+    !isMockPaymentSimulatorEnabled()
   ) {
     throw new AppError("Payment simulator is available only in non-production mock mode", 404, ErrorCode.NOT_FOUND);
   }

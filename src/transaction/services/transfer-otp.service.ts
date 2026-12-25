@@ -32,11 +32,12 @@ export const requestTransferOtp = async (userId: string, input: TransferInput) =
     throw new AppError("Account or customer is not active", 409, ErrorCode.CONFLICT);
   }
 
-  const latest = await prisma.transferOtp.findFirst({
+  const recent = await prisma.transferOtp.findMany({
     where: { userId, createdAt: { gte: new Date(Date.now() - RESEND_COOLDOWN_MS) } },
-    orderBy: { createdAt: "desc" },
-    select: { id: true },
+    select: { transferDetails: true },
   });
+  // Withdrawal/FX codes carry a purpose and have their own cooldown.
+  const latest = recent.some((row) => !(row.transferDetails as { purpose?: string }).purpose);
   if (latest) throw new AppError("Please wait 60 seconds before requesting another transfer OTP", 429, ErrorCode.CONFLICT);
 
   const otp = generateOtp();
@@ -75,6 +76,7 @@ export const verifyTransferOtp = async (userId: string, input: TransferInput, ot
       SELECT id, otp_hash, transfer_details, expires_at, attempts, consumed_at
       FROM transfer_otps
       WHERE user_id = ${userId}::uuid AND consumed_at IS NULL
+        AND transfer_details->>'purpose' IS NULL
       ORDER BY created_at DESC
       LIMIT 1
       FOR UPDATE

@@ -1,15 +1,17 @@
 import "../setup";
-import {
-  describe,
-  expect,
-  it,
-} from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 
 import { authenticate } from "../../middleware/authenticate";
 import { env } from "../../config/env";
 import type { AuthUser } from "../../types/auth";
+
+// These tests use identities that are not in the database, so the live
+// status lookup returns what the token says. Blocking is tested separately.
+vi.mock("../../auth/utils/currentUser", () => ({
+  loadCurrentUser: async (user: { status: string; role: string }) => user,
+}));
 
 describe("Attach Authenticated User to Request", () => {
   const user: AuthUser = {
@@ -52,7 +54,7 @@ describe("Attach Authenticated User to Request", () => {
     );
   };
 
-  it("should attach the authenticated user to req.user", () => {
+  it("should attach the authenticated user to req.user", async () => {
     const accessToken = createAccessToken();
 
     const req = createRequest(
@@ -68,12 +70,13 @@ describe("Attach Authenticated User to Request", () => {
     };
 
     authenticate(req, res, next);
+    await new Promise((resolve) => setImmediate(resolve));
 
     expect(nextCalled).toBe(true);
     expect(req.user).toBeDefined();
   });
 
-  it("should attach the correct user id", () => {
+  it("should attach the correct user id", async () => {
     const accessToken = createAccessToken();
 
     const req = createRequest(
@@ -87,11 +90,12 @@ describe("Attach Authenticated User to Request", () => {
       res,
       () => undefined,
     );
+    await new Promise((resolve) => setImmediate(resolve));
 
     expect(req.user?.id).toBe(user.id);
   });
 
-  it("should attach the correct email", () => {
+  it("should attach the correct email", async () => {
     const accessToken = createAccessToken();
 
     const req = createRequest(
@@ -105,11 +109,12 @@ describe("Attach Authenticated User to Request", () => {
       res,
       () => undefined,
     );
+    await new Promise((resolve) => setImmediate(resolve));
 
     expect(req.user?.email).toBe(user.email);
   });
 
-  it("should attach the correct role", () => {
+  it("should attach the correct role", async () => {
     const accessToken = createAccessToken();
 
     const req = createRequest(
@@ -123,11 +128,12 @@ describe("Attach Authenticated User to Request", () => {
       res,
       () => undefined,
     );
+    await new Promise((resolve) => setImmediate(resolve));
 
     expect(req.user?.role).toBe(user.role);
   });
 
-  it("should attach the correct account status", () => {
+  it("should attach the correct account status", async () => {
     const accessToken = createAccessToken();
 
     const req = createRequest(
@@ -141,11 +147,12 @@ describe("Attach Authenticated User to Request", () => {
       res,
       () => undefined,
     );
+    await new Promise((resolve) => setImmediate(resolve));
 
     expect(req.user?.status).toBe(user.status);
   });
 
-  it("should attach only the authenticated user fields", () => {
+  it("should attach only the authenticated user fields", async () => {
     const accessToken = createAccessToken();
 
     const req = createRequest(
@@ -159,6 +166,7 @@ describe("Attach Authenticated User to Request", () => {
       res,
       () => undefined,
     );
+    await new Promise((resolve) => setImmediate(resolve));
 
     expect(req.user).toEqual({
       id: user.id,

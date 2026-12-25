@@ -41,6 +41,13 @@ export const cleanupWithdrawalTestData = async ({
       },
     });
 
+    await prisma.transactionDecisionExplanation.deleteMany({
+      where: { transaction: { is: {
+        id: {
+          in: transactionIds,
+        },
+      } } },
+    });
     await prisma.transaction.deleteMany({
       where: {
         id: {

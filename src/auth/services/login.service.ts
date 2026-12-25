@@ -12,6 +12,10 @@ import { hashRefreshToken } from "../utils/refreshTokenHash";
 import { writeAuditLog, writeSecurityAuditLogSafely } from "../../audit/audit.service";
 import type { AuditContext } from "../../audit/audit.types";
 
+const MAX_LOGIN_ATTEMPTS = 5;
+const LOCKOUT_MS = 15 * 60 * 1000;
+// bcrypt hash of a random value, used only to equalise response time.
+const DUMMY_PASSWORD_HASH = "$2b$12$c96Eq1ZTHpOhWKH.PceBR.6QLjWitgKOTdv9Rq/QKmEndDR5qqRlW";
 const INVALID_CREDENTIALS_MESSAGE = "Invalid email or password";
 
 const REFRESH_TOKEN_EXPIRES_IN_DAYS = 7;
@@ -37,6 +41,7 @@ export const loginUser = async (
   });
 
   if (!user) {
+    await comparePassword(input.password, DUMMY_PASSWORD_HASH);
     await writeSecurityAuditLogSafely({
       action: "LOGIN_FAILED",
       resource: "USER",
@@ -54,6 +59,61 @@ export const loginUser = async (
     );
   }
 
+  // Lockout: every attempt is counted atomically before the password is
+  // checked, so parallel guesses cannot get past the limit. A locked account
+  // gets the same message as a wrong password.
+  const now = new Date();
+  await prisma.user.updateMany({
+    where: { id: user.id, lockedUntil: { lte: now } },
+    data: { failedLoginAttempts: 0, lockedUntil: null },
+  });
+  const attempt = await prisma.user.updateMany({
+    where: { id: user.id, failedLoginAttempts: { lt: MAX_LOGIN_ATTEMPTS } },
+    data: { failedLoginAttempts: { increment: 1 } },
+  });
+  await prisma.user.updateMany({
+    where: { id: user.id, failedLoginAttempts: { gte: MAX_LOGIN_ATTEMPTS }, lockedUntil: null },
+    data: { lockedUntil: new Date(now.getTime() + LOCKOUT_MS) },
+  });
+  if (attempt.count !== 1) {
+    await writeSecurityAuditLogSafely({
+      action: "LOGIN_FAILED", resource: "USER", resourceId: user.id, userId: user.id,
+      success: false, failureReason: "Temporarily locked", ...auditContext,
+      metadata: { reason: "LOCKED" },
+    });
+    throw new AppError(INVALID_CREDENTIALS_MESSAGE, 401, ErrorCode.UNAUTHORIZED);
+  }
+
+  const passwordMatches = await comparePassword(
+    input.password,
+    user.passwordHash,
+  );
+
+  if (!passwordMatches) {
+    await writeSecurityAuditLogSafely({
+      action: "LOGIN_FAILED",
+      resource: "USER",
+      resourceId: user.id,
+      userId: user.id,
+      success: false,
+      failureReason: "Invalid credentials",
+      ...auditContext,
+      metadata: { reason: "INVALID_CREDENTIALS" },
+    });
+
+    throw new AppError(
+      INVALID_CREDENTIALS_MESSAGE,
+      401,
+      ErrorCode.UNAUTHORIZED,
+    );
+  }
+
+  await prisma.user.updateMany({
+    where: { id: user.id },
+    data: { failedLoginAttempts: 0, lockedUntil: null },
+  });
+
+  // Account state is revealed only to someone who knows the password.
   if (!user.emailVerifiedAt) {
     await writeSecurityAuditLogSafely({
       action: "LOGIN_FAILED",
@@ -89,30 +149,6 @@ export const loginUser = async (
       "Your account is not active",
       403,
       ErrorCode.FORBIDDEN,
-    );
-  }
-
-  const passwordMatches = await comparePassword(
-    input.password,
-    user.passwordHash,
-  );
-
-  if (!passwordMatches) {
-    await writeSecurityAuditLogSafely({
-      action: "LOGIN_FAILED",
-      resource: "USER",
-      resourceId: user.id,
-      userId: user.id,
-      success: false,
-      failureReason: "Invalid credentials",
-      ...auditContext,
-      metadata: { reason: "INVALID_CREDENTIALS" },
-    });
-
-    throw new AppError(
-      INVALID_CREDENTIALS_MESSAGE,
-      401,
-      ErrorCode.UNAUTHORIZED,
     );
   }
 

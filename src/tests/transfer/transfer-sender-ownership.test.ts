@@ -56,6 +56,13 @@ describe("14.2.3 Sender Ownership / Authorization", () => {
         where: { transactionId: { in: createdTransactionIds } },
       });
 
+      await prisma.transactionDecisionExplanation.deleteMany({
+        where: { transaction: { is: {
+          id: {
+            in: createdTransactionIds,
+          },
+        } } },
+      });
       await prisma.transaction.deleteMany({
         where: {
           id: {

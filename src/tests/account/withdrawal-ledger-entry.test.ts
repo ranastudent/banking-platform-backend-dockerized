@@ -45,6 +45,13 @@ describe("13.12 Withdrawal Ledger Entry", () => {
         where: { transactionId: { in: createdTransactionIds } },
       });
 
+      await prisma.transactionDecisionExplanation.deleteMany({
+        where: { transaction: { is: {
+          id: {
+            in: createdTransactionIds,
+          },
+        } } },
+      });
       await prisma.transaction.deleteMany({
         where: {
           id: {

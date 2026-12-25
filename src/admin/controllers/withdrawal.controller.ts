@@ -29,7 +29,11 @@ const parsePagination = (req: Request) => {
 
 export const getPendingWithdrawals = async (req: Request, res: Response): Promise<void> => {
   const { page, limit } = parsePagination(req);
-  const data = await getAdminPendingWithdrawals(page, limit);
+  const status = z.enum(["PENDING", "PROCESSING"]).default("PENDING").safeParse(req.query.status);
+  if (!status.success) {
+    throw new AppError("Status must be PENDING or PROCESSING", 400, ErrorCode.BAD_REQUEST);
+  }
+  const data = await getAdminPendingWithdrawals(page, limit, status.data);
   res.status(200).json({ success: true, data, requestId: req.requestId });
 };
 

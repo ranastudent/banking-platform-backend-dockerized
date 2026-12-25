@@ -181,6 +181,9 @@ describe("Account Status Management", () => {
   });
 
   it("should change ACTIVE account to CLOSED", async () => {
+    // Only an empty account can be closed.
+    await prisma.accountBalance.updateMany({ where: { accountId }, data: { availableBalance: 0, lockedBalance: 0 } });
+
     const response = await request(app)
       .patch(`/api/v1/accounts/${accountId}/status`)
       .set("Authorization", `Bearer ${customerToken}`)
@@ -191,6 +194,9 @@ describe("Account Status Management", () => {
   });
 
   it("should change FROZEN account to CLOSED", async () => {
+    // Only an empty account can be closed.
+    await prisma.accountBalance.updateMany({ where: { accountId }, data: { availableBalance: 0, lockedBalance: 0 } });
+
     await prisma.account.update({
       where: { id: accountId },
       data: {

@@ -1,3 +1,4 @@
+import { otpRateLimiter } from "../../middleware/rateLimiter";
 import { Router } from "express";
 
 import { authenticate } from "../../middleware/authenticate";
@@ -13,7 +14,7 @@ import {
 } from "../controllers/account.controller";
 
 import { processDeposit } from "../../transaction/controllers/deposit.controller";
-import { processWithdrawal } from "../../transaction/controllers/withdrawal.controller";
+import { processWithdrawal, requestWithdrawalOtp } from "../../transaction/controllers/withdrawal.controller";
 
 import {
   createAccountSchema,
@@ -68,6 +69,17 @@ router.post(
   }),
   requireIdempotencyKey,
   processDeposit,
+);
+
+router.post(
+  "/:accountId/withdrawals/otp/request",
+  authenticate,
+  authorize("CUSTOMER"),
+  otpRateLimiter,
+  validate({
+    body: withdrawalSchema,
+  }),
+  requestWithdrawalOtp,
 );
 
 router.post(

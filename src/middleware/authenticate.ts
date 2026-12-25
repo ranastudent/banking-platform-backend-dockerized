@@ -2,6 +2,7 @@ import type { Request, Response, NextFunction } from "express";
 import jwt, { type JwtPayload } from "jsonwebtoken";
 
 import { env } from "../config/env";
+import { loadCurrentUser } from "../auth/utils/currentUser";
 import { AppError } from "../errors/AppError";
 import { ErrorCode } from "../errors/errorCodes";
 import type { AuthUser } from "../types/auth";
@@ -105,13 +106,25 @@ export const authenticate = (
     // 6. Attach authenticated user to request
     // ----------------------------------------------------------
 
-    req.user = user;
-
     // ----------------------------------------------------------
-    // 7. Continue request
+    // 7. A valid token is not enough: the user may have been blocked
+    //    after it was issued, so read the current status and role.
     // ----------------------------------------------------------
 
-    next();
+    void loadCurrentUser(user)
+      .then((current) => {
+        if (!current) {
+          next(new AppError("Invalid access token", 401, ErrorCode.UNAUTHORIZED));
+          return;
+        }
+        if (current.status !== "ACTIVE") {
+          next(new AppError("Your account is not active", 403, ErrorCode.FORBIDDEN));
+          return;
+        }
+        req.user = { ...user, role: current.role, status: current.status };
+        next();
+      })
+      .catch(next);
   } catch (error) {
     if (error instanceof AppError) {
       throw error;

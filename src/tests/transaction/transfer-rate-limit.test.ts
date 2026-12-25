@@ -3,18 +3,19 @@ import express from "express";
 import { requestWithTransferOtp as request } from "../helpers/transferRequest";
 import jwt from "jsonwebtoken";
 import { randomUUID } from "node:crypto";
-import {
-  beforeAll,
-  describe,
-  expect,
-  it,
-} from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import transferRoutes from "../../transaction/routes/transfer.routes";
 import { env } from "../../config/env";
 import { ensureRedisConnected } from "../../config/redis";
 import { requestIdMiddleware } from "../../middleware/requestId";
 import { errorHandler } from "../../middleware/errorHandler";
+
+// These tests use identities that are not in the database, so the live
+// status lookup returns what the token says. Blocking is tested separately.
+vi.mock("../../auth/utils/currentUser", () => ({
+  loadCurrentUser: async (user: { status: string; role: string }) => user,
+}));
 
 describe("Phase 21.4 — Transfer-Specific Rate Limiting", () => {
   const testApp = express();

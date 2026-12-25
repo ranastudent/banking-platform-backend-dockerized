@@ -1,5 +1,6 @@
 import request from "supertest";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createBdtRate } from "../helpers/bdtRate";
 import { randomUUID as id } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import app from "../../app";
@@ -27,10 +28,16 @@ const account = (userId: string) => prisma.account.create({ data: { userId, acco
 const balance = (accountId: string, currencyCode: string) => prisma.accountBalance.findFirstOrThrow({ where: { accountId, currencyCode } });
 const auth = (u: Awaited<ReturnType<typeof user>>) => `Bearer ${generateAccessToken(u)}`;
 
+let removeRate: () => Promise<void>;
+afterAll(async () => {
+  await removeRate();
+});
+
 beforeAll(async () => {
   // Never call a real payment provider, whatever the local .env selects.
   for (const adapter of createMockDepositAdapters()) registerDepositProviderAdapter(adapter);
   await currency("USD", 2);
+  removeRate = await createBdtRate("USD");
   await currency("JPY", 0);
   for (const code of ["USD", "JPY"]) {
     await prisma.currencyReserve.upsert({ where: { currencyCode: code }, update: { availableReserve: 1000000, minimumReserve: 0 }, create: { currencyCode: code, availableReserve: 1000000, lockedReserve: 0, minimumReserve: 0 } });

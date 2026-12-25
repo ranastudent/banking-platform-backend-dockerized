@@ -13,10 +13,6 @@ import {
 } from "../controllers/deposit.controller";
 
 import {
-  processWithdrawal,
-} from "../controllers/withdrawal.controller";
-
-import {
   transferAuthorizationController,
 } from "../controllers/transfer.controller";
 
@@ -68,17 +64,6 @@ router.post(
   authenticate,
   authorize("CUSTOMER", "ADMIN"),
   authorizeDeposit,
-);
-
-// ============================================================
-// WITHDRAWAL
-// ============================================================
-
-router.post(
-  "/withdrawal/:accountId",
-  authenticate,
-  authorize("CUSTOMER", "ADMIN"),
-  processWithdrawal,
 );
 
 // ============================================================

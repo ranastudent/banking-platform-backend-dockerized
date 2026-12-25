@@ -1069,78 +1069,6 @@
         ]
       }
     },
-    "/transactions/withdrawal/{accountId}": {
-      "post": {
-        "tags": [
-          "Withdrawals"
-        ],
-        "summary": "Withdraw funds (transaction endpoint)",
-        "description": "Route does not attach the withdrawal Zod schema at the route level; verify controller-level validation before relying on the body contract.\n\nRequired role(s): CUSTOMER, ADMIN.\n\nAuthentication: Bearer access token.",
-        "operationId": "post_transactions_withdrawal_accountId",
-        "parameters": [
-          {
-            "name": "accountId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "accountId from the route path."
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MoneyOperationRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful response. Response body uses the common success envelope where applicable.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SuccessEnvelope"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
-          },
-          "413": {
-            "$ref": "#/components/responses/PayloadTooLarge"
-          },
-          "429": {
-            "$ref": "#/components/responses/RateLimited"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
     "/transactions/transfer/{sourceAccountId}/{destinationAccountId}": {
       "post": {
         "tags": [
@@ -4775,7 +4703,8 @@
         "type": "object",
         "required": [
           "email",
-          "otp"
+          "otp",
+          "password"
         ],
         "properties": {
           "email": {
@@ -4786,6 +4715,11 @@
             "type": "string",
             "pattern": "^\\d{6}$",
             "description": "Six-digit OTP"
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "description": "Password chosen at registration"
           }
         },
         "additionalProperties": false

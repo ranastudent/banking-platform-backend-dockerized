@@ -6,6 +6,7 @@ import { AppError } from "../../errors/AppError";
 import { ErrorCode } from "../../errors/errorCodes";
 import type { VerifyEmailInput } from "../schemas/verifyEmail.schema";
 import { compareOtp } from "../utils/otpHash";
+import { comparePassword } from "../utils/password";
 import { createWelcomeMultiCurrencyAccount } from "./create-welcome-account.service";
 
 const MAX_OTP_ATTEMPTS = 5;
@@ -52,21 +53,18 @@ export const verifyEmail = async (input: VerifyEmailInput, auditContext: AuditCo
       );
     }
 
-    const valid = await compareOtp(input.otp, otpRecord.otpHash);
-    if (!valid) {
-      const updated = await prisma.pendingRegistrationOtp.updateMany({
-        where: {
-          id: otpRecord.id,
-          verifiedAt: null,
-          attempts: { lt: MAX_OTP_ATTEMPTS },
-          expiresAt: { gt: now },
-        },
-        data: { attempts: { increment: 1 } },
-      });
-      if (updated.count !== 1) {
-        throw invalidOtp("Verification OTP has been locked or expired");
-      }
-      throw invalidOtp();
+    // Count the attempt atomically before checking the code.
+    const attempt = await prisma.pendingRegistrationOtp.updateMany({
+      where: { id: otpRecord.id, verifiedAt: null, attempts: { lt: MAX_OTP_ATTEMPTS }, expiresAt: { gt: new Date() }, },
+      data: { attempts: { increment: 1 } },
+    });
+    if (attempt.count !== 1) throw invalidOtp("Verification OTP has been locked or expired");
+    if (!(await compareOtp(input.otp, otpRecord.otpHash))) throw invalidOtp();
+
+    // Anyone can re-register an unverified email with another password. The OTP
+    // proves mailbox access; this proves the same person chose the password.
+    if (!(await comparePassword(input.password, pending.passwordHash))) {
+      throw invalidOtp("Password does not match this registration. Please register again.");
     }
 
     try {
@@ -75,7 +73,7 @@ export const verifyEmail = async (input: VerifyEmailInput, auditContext: AuditCo
           where: {
             id: otpRecord.id,
             verifiedAt: null,
-            attempts: { lt: MAX_OTP_ATTEMPTS },
+            attempts: { lte: MAX_OTP_ATTEMPTS },
             expiresAt: { gt: now },
           },
           data: { verifiedAt: now },
@@ -176,18 +174,13 @@ export const verifyEmail = async (input: VerifyEmailInput, auditContext: AuditCo
     throw invalidOtp("Verification OTP is missing, expired, or locked");
   }
 
-  const validLegacyOtp = await compareOtp(input.otp, legacyOtp.otpHash);
-  if (!validLegacyOtp) {
-    await prisma.emailVerificationOtp.updateMany({
-      where: {
-        id: legacyOtp.id,
-        verifiedAt: null,
-        attempts: { lt: MAX_OTP_ATTEMPTS },
-      },
+    // Count the attempt atomically before checking the code.
+    const attempt = await prisma.emailVerificationOtp.updateMany({
+      where: { id: legacyOtp.id, verifiedAt: null, attempts: { lt: MAX_OTP_ATTEMPTS }, expiresAt: { gt: new Date() }, },
       data: { attempts: { increment: 1 } },
     });
-    throw invalidOtp();
-  }
+    if (attempt.count !== 1) throw invalidOtp("Verification OTP has been locked or expired");
+    if (!(await compareOtp(input.otp, legacyOtp.otpHash))) throw invalidOtp();
 
   const now = new Date();
   const result = await prisma.$transaction(async (tx) => {
@@ -195,7 +188,7 @@ export const verifyEmail = async (input: VerifyEmailInput, auditContext: AuditCo
       where: {
         id: legacyOtp.id,
         verifiedAt: null,
-        attempts: { lt: MAX_OTP_ATTEMPTS },
+        attempts: { lte: MAX_OTP_ATTEMPTS },
         expiresAt: { gt: now },
       },
       data: { verifiedAt: now },

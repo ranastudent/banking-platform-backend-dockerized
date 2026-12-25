@@ -71,6 +71,7 @@ describe("Verify Email Route", () => {
       .send({
         email,
         otp,
+        password,
       });
 
     expect(response.status).toBe(200);
@@ -97,6 +98,7 @@ describe("Verify Email Route", () => {
       .send({
         email,
         otp: "654321",
+        password,
       });
 
     expect(response.status).toBe(400);
@@ -115,6 +117,7 @@ describe("Verify Email Route", () => {
       .send({
         email,
         otp: "12345",
+        password,
       });
 
     expect(response.status).toBe(400);
@@ -137,6 +140,7 @@ describe("Verify Email Route", () => {
       .send({
         email,
         otp,
+        password,
       });
 
     expect(response.status).toBe(400);
@@ -152,6 +156,7 @@ describe("Verify Email Route", () => {
       .send({
         email,
         otp,
+        password,
       });
 
     expect(response.status).toBe(404);
@@ -178,6 +183,7 @@ describe("Verify Email Route", () => {
       .send({
         email,
         otp,
+        password,
       });
 
     expect(response.status).toBe(409);

@@ -11,7 +11,7 @@ import { AppError } from "../../errors/AppError";
 import { ErrorCode } from "../../errors/errorCodes";
 import type { WithdrawalInput } from "../../account/schemas/withdrawal.schema";
 import type { AuthUser } from "../../types/auth";
-import { assertDailyWithdrawalLimit } from "./transaction-limits.service";
+import { assertDailyWithdrawalLimit, toBdt } from "./transaction-limits.service";
 
 const WITHDRAWAL_HOLD_MS = 24 * 60 * 60 * 1000;
 
@@ -194,14 +194,17 @@ const ensureSufficientWithdrawalBalance = (
  *
  * Maximum amount allowed for one withdrawal.
  */
-const ensureWithdrawalTransactionLimit = (
+const ensureWithdrawalTransactionLimit = async (
+  tx: Prisma.TransactionClient,
   withdrawalAmount: Prisma.Decimal,
-): void => {
+  currencyCode: string,
+): Promise<void> => {
   const maximumAmount = new Prisma.Decimal(
     env.withdrawal.maxAmount,
   );
 
-  if (withdrawalAmount.gt(maximumAmount)) {
+  // The maximum is a BDT value; other currencies are converted before comparing.
+  if ((await toBdt(tx, currencyCode, withdrawalAmount)).gt(maximumAmount)) {
     throw new AppError(
       "Withdrawal amount exceeds the transaction limit",
       409,
@@ -229,7 +232,8 @@ const holdWithdrawalBalance = async (
     );
   }
 
-  const updated = await tx.accountBalance.updateMany({
+  // Update and read back in one statement, to keep the row lock short.
+  const [balance] = await tx.accountBalance.updateManyAndReturn({
     where: {
       id: balanceId,
       availableBalance: {
@@ -244,18 +248,6 @@ const holdWithdrawalBalance = async (
         increment: withdrawalAmount,
       },
     },
-  });
-
-  if (updated.count !== 1) {
-    throw new AppError(
-      "Insufficient balance",
-      409,
-      ErrorCode.INSUFFICIENT_BALANCE,
-    );
-  }
-
-  const balance = await tx.accountBalance.findUnique({
-    where: { id: balanceId },
     select: {
       id: true,
       currencyCode: true,
@@ -266,9 +258,9 @@ const holdWithdrawalBalance = async (
 
   if (!balance) {
     throw new AppError(
-      "Balance record not found",
-      404,
-      ErrorCode.RESOURCE_NOT_FOUND,
+      "Insufficient balance",
+      409,
+      ErrorCode.INSUFFICIENT_BALANCE,
     );
   }
 
@@ -290,6 +282,7 @@ const createWithdrawalTransaction = async (
   amount: Prisma.Decimal,
   currencyCode: string,
   expiresAt: Date,
+  requestedByUserId: string,
   additionalMetadata?: Prisma.InputJsonObject,
 ) => {
   return tx.transaction.create({
@@ -309,6 +302,7 @@ const createWithdrawalTransaction = async (
         accountId,
         currencyCode,
         ...(additionalMetadata ?? {}),
+        requestedByUserId,
         withdrawalHoldMode: "LOCKED",
       },
     },
@@ -488,6 +482,11 @@ export const prepareWithdrawal = async (
 
     assertCurrencyPrecision(amount, currency);
 
+    // Checked here too, so no caller can reverse a hold with a negative amount.
+    if (amount.lte(0)) {
+      throw new AppError("Amount must be greater than zero", 400, ErrorCode.BAD_REQUEST);
+    }
+
     /*
      * 13.7
      * Lookup requested currency balance.
@@ -512,8 +511,10 @@ export const prepareWithdrawal = async (
      * 13.9
      * Check per-transaction limit.
      */
-    ensureWithdrawalTransactionLimit(
+    await ensureWithdrawalTransactionLimit(
+      tx,
       amount,
+      currency.code,
     );
 
     /*
@@ -553,6 +554,7 @@ export const prepareWithdrawal = async (
         amount,
         currency.code,
         new Date(Date.now() + WITHDRAWAL_HOLD_MS),
+        user.id,
         options.transactionMetadata,
       );
     

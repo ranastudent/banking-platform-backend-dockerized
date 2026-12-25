@@ -64,6 +64,7 @@ describe("Verify Email Service", () => {
     const result = await verifyEmail({
       email,
       otp,
+      password,
     });
 
     expect(result.id).toBe(user.id);
@@ -102,6 +103,7 @@ describe("Verify Email Service", () => {
       verifyEmail({
         email,
         otp: "654321",
+        password,
       }),
     ).rejects.toMatchObject({
       statusCode: 400,
@@ -137,6 +139,7 @@ describe("Verify Email Service", () => {
       verifyEmail({
         email,
         otp,
+        password,
       }),
     ).rejects.toMatchObject({
       statusCode: 400,
@@ -153,6 +156,7 @@ describe("Verify Email Service", () => {
       verifyEmail({
         email,
         otp,
+        password,
       }),
     ).rejects.toMatchObject({
       statusCode: 400,
@@ -179,6 +183,7 @@ describe("Verify Email Service", () => {
       verifyEmail({
         email,
         otp,
+        password,
       }),
     ).rejects.toMatchObject({
       statusCode: 409,
@@ -193,6 +198,7 @@ describe("Verify Email Service", () => {
       verifyEmail({
         email,
         otp,
+        password,
       }),
     ).rejects.toMatchObject({
       statusCode: 404,

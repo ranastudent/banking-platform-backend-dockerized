@@ -1,10 +1,16 @@
 import "../setup";
 import request from "supertest";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import app from "../../app";
 import { env } from "../../config/env";
 import { generateAccessToken } from "../../auth/utils/jwt";
+
+// These tests use identities that are not in the database, so the live
+// status lookup returns what the token says. Blocking is tested separately.
+vi.mock("../../auth/utils/currentUser", () => ({
+  loadCurrentUser: async (user: { status: string; role: string }) => user,
+}));
 
 describe("Protected Role-Based Route", () => {
   const createAccessToken = (role: string) =>

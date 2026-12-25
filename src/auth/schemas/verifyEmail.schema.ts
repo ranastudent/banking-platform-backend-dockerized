@@ -10,6 +10,8 @@ export const verifyEmailSchema = z.object({
   otp: z
     .string()
     .regex(/^\d{6}$/, "OTP must be a 6-digit number"),
+
+  password: z.string().min(1, "Password is required").max(128),
 });
 
 export type VerifyEmailInput = z.infer<typeof verifyEmailSchema>;

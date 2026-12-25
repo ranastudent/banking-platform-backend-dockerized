@@ -1,9 +1,15 @@
 import "../setup";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import request from "supertest";
 
 import app from "../../app";
 import { generateAccessToken } from "../../auth/utils/jwt";
+
+// These tests use identities that are not in the database, so the live
+// status lookup returns what the token says. Blocking is tested separately.
+vi.mock("../../auth/utils/currentUser", () => ({
+  loadCurrentUser: async (user: { status: string; role: string }) => user,
+}));
 
 const auditorAuditLogUrl =
   "/api/v1/auditor/audit-logs?page=1&limit=1";

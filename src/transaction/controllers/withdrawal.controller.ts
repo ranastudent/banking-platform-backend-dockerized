@@ -1,3 +1,6 @@
+import { z } from "zod";
+import { prisma } from "../../config/prisma";
+import { isMoneyOtpRequired, requestActionOtp, verifyActionOtp } from "../services/action-otp.service";
 import type { Request, Response } from "express";
 
 import { AppError } from "../../errors/AppError";
@@ -34,12 +37,18 @@ export const processWithdrawal = async (
   }
 
   let result;
+  const { otp, ...withdrawal } = req.body;
 
   try {
+    // Customers confirm with an OTP. Admin-created withdrawals instead need a
+    // second admin's approval.
+    if (req.user.role === "CUSTOMER" && isMoneyOtpRequired()) {
+      await verifyActionOtp(req.user.id, "WITHDRAWAL", withdrawalOtpDetails(accountId, withdrawal), otp);
+    }
     result = await prepareWithdrawal(
       req.user,
       accountId,
-      req.body,
+      withdrawal,
       {
         auditContext: {
           requestId: req.requestId,
@@ -115,4 +124,19 @@ export const processWithdrawal = async (
     data: responseData,
     requestId: req.requestId,
   });
+};
+const withdrawalOtpDetails = (accountId: string, input: { amount: string; currency: string }) => ({
+  accountId,
+  amount: input.amount,
+  currency: input.currency,
+});
+
+export const requestWithdrawalOtp = async (req: Request, res: Response): Promise<void> => {
+  if (!req.user) throw new AppError("Authentication required", 401, ErrorCode.UNAUTHORIZED);
+  const accountId = String(req.params.accountId);
+  const owned = z.uuid().safeParse(accountId).success &&
+    (await prisma.account.count({ where: { id: accountId, userId: req.user.id, status: "ACTIVE" } })) === 1;
+  if (!owned) throw new AppError("Active account not found", 404, ErrorCode.RESOURCE_NOT_FOUND);
+  const data = await requestActionOtp(req.user.id, "WITHDRAWAL", withdrawalOtpDetails(accountId, req.body));
+  res.status(200).json({ success: true, data, requestId: req.requestId });
 };

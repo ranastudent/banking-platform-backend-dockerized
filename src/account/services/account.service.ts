@@ -340,6 +340,42 @@ const lockAccountForStatusUpdate = async (
   return account;
 };
 
+/** Call only after lockAccountForStatusUpdate(). */
+const assertAccountCanBeClosed = async (
+  tx: Prisma.TransactionClient,
+  accountId: string,
+): Promise<void> => {
+  const fundedBalances = await tx.accountBalance.count({
+    where: {
+      accountId,
+      OR: [{ availableBalance: { not: 0 } }, { lockedBalance: { not: 0 } }],
+    },
+  });
+  if (fundedBalances > 0) {
+    throw new AppError(
+      "Withdraw or transfer the remaining balance before closing this account",
+      409,
+      ErrorCode.CONFLICT,
+    );
+  }
+
+  // An unfinished outgoing payment can still fail and refund this account.
+  const unfinished = await tx.transaction.count({
+    where: {
+      sourceAccountId: accountId,
+      type: { not: "DEPOSIT" },
+      status: { in: ["PENDING", "PROCESSING", "ON_HOLD"] },
+    },
+  });
+  if (unfinished > 0) {
+    throw new AppError(
+      "This account still has unfinished transactions",
+      409,
+      ErrorCode.CONFLICT,
+    );
+  }
+};
+
 export const updateCustomerAccountStatus = async (
   accountId: string,
   userId: string,
@@ -467,6 +503,11 @@ export const updateCustomerAccountStatus = async (
        * 3. UPDATE ACCOUNT STATUS
        * ======================================================
        */
+      // CLOSED is permanent, so nothing may be left in, or come back to, the account.
+      if (status === "CLOSED") {
+        await assertAccountCanBeClosed(tx, accountId);
+      }
+
       const updated = await tx.account.update({
         where: {
           id: accountId,

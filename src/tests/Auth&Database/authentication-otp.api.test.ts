@@ -65,6 +65,9 @@ describe("Authentication OTP API contract", () => {
           await prisma.transactionLeg.deleteMany({
             where: { transactionId: { in: transactionIds } },
           });
+          await prisma.transactionDecisionExplanation.deleteMany({
+            where: { transaction: { is: { id: { in: transactionIds } } } },
+          });
           await prisma.transaction.deleteMany({
             where: { id: { in: transactionIds } },
           });
@@ -103,13 +106,13 @@ describe("Authentication OTP API contract", () => {
 
     const invalid = await request(app)
       .post("/api/v1/auth/verify-email")
-      .send({ email, otp: "000000" });
+      .send({ email, otp: "000000", password: "StrongPassword123!" });
     expect(invalid.status).toBe(400);
     expect(await prisma.user.findUnique({ where: { email } })).toBeNull();
 
     const verified = await request(app)
       .post("/api/v1/auth/verify-email")
-      .send({ email, otp });
+      .send({ email, otp, password: "StrongPassword123!" });
     expect(verified.status).toBe(200);
     expect(verified.body.data.status).toBe("ACTIVE");
     expect(await prisma.user.findUnique({ where: { email } })).not.toBeNull();

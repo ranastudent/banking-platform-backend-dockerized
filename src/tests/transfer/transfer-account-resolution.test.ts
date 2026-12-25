@@ -116,6 +116,13 @@ describe("14.4 Transfer Sender/Receiver Resolution", () => {
         where: { transactionId: { in: createdTransactionIds } },
       });
 
+      await prisma.transactionDecisionExplanation.deleteMany({
+        where: { transaction: { is: {
+          id: {
+            in: createdTransactionIds,
+          },
+        } } },
+      });
       await prisma.transaction.deleteMany({
         where: {
           id: {

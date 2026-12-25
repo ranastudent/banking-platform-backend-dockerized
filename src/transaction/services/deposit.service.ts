@@ -155,7 +155,8 @@ const updateDepositBalance = async (
 
   return {
     id: updatedBalance.id,
-    balanceBefore: existingBalance.availableBalance,
+    // Derived from the atomic update, not from the earlier unlocked read.
+    balanceBefore: updatedBalance.availableBalance.sub(amount),
     balanceAfter: updatedBalance.availableBalance,
     lockedBalance: updatedBalance.lockedBalance,
     currencyCode,

@@ -128,6 +128,13 @@ describe("Fund Transfer - Rollback & Failure Safety", () => {
         where: { transactionId: { in: transactionIds } },
       });
 
+      await prisma.transactionDecisionExplanation.deleteMany({
+        where: { transaction: { is: {
+          id: {
+            in: transactionIds,
+          },
+        } } },
+      });
       await prisma.transaction.deleteMany({
         where: {
           id: {

@@ -10,13 +10,12 @@ import {
 } from "../../transaction/services/transaction-limits.service";
 
 const groupBy = vi.fn();
-const aggregate = vi.fn();
 const accountFindUnique = vi.fn();
 const accountFindMany = vi.fn();
 const exchangeRateFindFirst = vi.fn();
 const queryRaw = vi.fn();
 const tx = {
-  transaction: { groupBy, aggregate },
+  transaction: { groupBy },
   account: { findUnique: accountFindUnique, findMany: accountFindMany },
   exchangeRate: { findFirst: exchangeRateFindFirst },
   $queryRaw: queryRaw,
@@ -29,7 +28,6 @@ describe("Phase 27 daily transaction limits", () => {
     accountFindMany.mockResolvedValue([{ id: "account-1" }, { id: "account-2" }]);
     queryRaw.mockResolvedValue([{ id: "customer-1" }]);
     groupBy.mockResolvedValue([]);
-    aggregate.mockResolvedValue({ _sum: { amount: new Prisma.Decimal(0) } });
     exchangeRateFindFirst.mockResolvedValue(null);
   });
 
@@ -146,11 +144,9 @@ describe("Phase 27 daily transaction limits", () => {
   });
 
   it("rejects a withdrawal that exceeds the configured daily limit", async () => {
-    aggregate.mockResolvedValueOnce({
-      _sum: {
-        amount: new Prisma.Decimal(env.transactionLimits.dailyWithdrawalLimit).minus("1"),
-      },
-    });
+    groupBy.mockResolvedValueOnce([
+      { currencyCode: "BDT", _sum: { amount: new Prisma.Decimal(env.transactionLimits.dailyWithdrawalLimit).minus("1") } },
+    ]);
 
     await expect(
       assertDailyWithdrawalLimit(tx, {

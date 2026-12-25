@@ -3,6 +3,7 @@ import { prisma } from "../../config/prisma";
 import { AppError } from "../../errors/AppError";
 import { ErrorCode } from "../../errors/errorCodes";
 import { writeAuditLog } from "../../audit/audit.service";
+import { assertCustomerActive } from "../../utils/assertCustomerActive";
 
 export const listDailyLimitTransferApprovals = async (page = 1, limit = 20) => {
   const ids = await prisma.$queryRaw<Array<{ id: string }>>`
@@ -66,15 +67,25 @@ export const decideDailyLimitTransfer = async (
     throw new AppError("An admin cannot approve or reject their own transfer", 403, ErrorCode.FORBIDDEN);
   }
 
-  const sourceBalance = await tx.accountBalance.findUnique({
-    where: { accountId_currencyCode: { accountId: transaction.sourceAccountId, currencyCode: transaction.currencyCode } },
-  });
-  const destinationBalance = await tx.accountBalance.findUnique({
-    where: { accountId_currencyCode: { accountId: transaction.destinationAccountId, currencyCode: transaction.currencyCode } },
-  });
+  // Lock both rows BEFORE reading them, so the ledger records the real
+  // before/after amounts. Same lock order as a normal transfer (account_id).
+  const lockedBalances = await tx.$queryRaw<Array<{
+    id: string; accountId: string; availableBalance: Prisma.Decimal; lockedBalance: Prisma.Decimal;
+  }>>`
+    SELECT id, account_id AS "accountId",
+           available_balance AS "availableBalance", locked_balance AS "lockedBalance"
+    FROM account_balances
+    WHERE account_id IN (${transaction.sourceAccountId}::uuid, ${transaction.destinationAccountId}::uuid)
+      AND currency_code = ${transaction.currencyCode}
+    ORDER BY account_id
+    FOR UPDATE
+  `;
+  const sourceBalance = lockedBalances.find((row) => row.accountId === transaction.sourceAccountId);
+  const destinationBalance = lockedBalances.find((row) => row.accountId === transaction.destinationAccountId);
   if (!sourceBalance || !destinationBalance) throw new AppError("Transfer balance record is missing", 409, ErrorCode.CONFLICT);
 
   if (decision === "APPROVED") {
+    await assertCustomerActive(tx, transaction.sourceAccount.userId);
     if (transaction.sourceAccount.status !== "ACTIVE" || transaction.destinationAccount.status !== "ACTIVE") {
       throw new AppError("Source or destination account is not active", 409, ErrorCode.CONFLICT);
     }
@@ -168,6 +179,7 @@ export const cancelPendingDailyLimitTransfer = async (
   }
   const balance = await tx.accountBalance.findUnique({
     where: { accountId_currencyCode: { accountId: transaction.sourceAccountId, currencyCode: transaction.currencyCode } },
+    select: { id: true },
   });
   if (!balance) throw new AppError("Reserved balance record is missing", 409, ErrorCode.CONFLICT);
   const released = await tx.accountBalance.updateMany({

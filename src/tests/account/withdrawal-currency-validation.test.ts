@@ -14,6 +14,7 @@ import { prisma } from "../../config/prisma";
 import { prepareWithdrawal } from "../../transaction/services/withdrawal.service";
 import type { AuthUser } from "../../types/auth";
 import { cleanupWithdrawalTestData } from "../helpers/withdrawal-test-cleanup";
+import { createBdtRate } from "../helpers/bdtRate";
 
 describe("13.6 Withdrawal Currency Validation", () => {
   const createdUserIds: string[] = [];
@@ -233,6 +234,8 @@ describe("13.6 Withdrawal Currency Validation", () => {
       "1000.00",
     );
 
+    const removeRate = await createBdtRate("XZZ");
+
     const result = await prepareWithdrawal(
       buildAuthUser(user),
       account.id,
@@ -257,6 +260,8 @@ describe("13.6 Withdrawal Currency Validation", () => {
     expect(
       result.balanceBefore,
     ).toBe("1000");
+
+    await removeRate();
   });
 
   it("should reject an unsupported currency", async () => {

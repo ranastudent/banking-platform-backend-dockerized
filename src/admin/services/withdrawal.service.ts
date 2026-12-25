@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { assertCustomerActive } from "../../utils/assertCustomerActive";
 import { prisma } from "../../config/prisma";
 import { AppError } from "../../errors/AppError";
 import { ErrorCode } from "../../errors/errorCodes";
@@ -172,9 +173,14 @@ const recordDecision = async (
   });
 };
 
-export const getAdminPendingWithdrawals = async (page: number, limit: number) => {
+/** PENDING = waiting for approval, PROCESSING = approved and waiting for payout. */
+export const getAdminPendingWithdrawals = async (
+  page: number,
+  limit: number,
+  status: "PENDING" | "PROCESSING" = "PENDING",
+) => {
   const skip = (page - 1) * limit;
-  const where = { type: "WITHDRAWAL" as const, status: "PENDING" as const };
+  const where = { type: "WITHDRAWAL" as const, status };
   const [withdrawals, total] = await prisma.$transaction([
     prisma.transaction.findMany({
       where,
@@ -258,12 +264,29 @@ export const decideAdminWithdrawal = async (
       throw new AppError(`Withdrawal is no longer pending (status: ${row.status})`, 409, ErrorCode.CONFLICT);
     }
 
+    // Maker-checker: whoever created a withdrawal cannot approve it.
+    if (decision === "APPROVED") {
+      // Rows created before requestedByUserId was stored are matched through
+      // the creator's audit entry.
+      const createdByApprover = asMetadata(row.metadata).requestedByUserId === adminUserId ||
+        (await tx.auditLog.count({ where: { entityId: row.id, userId: adminUserId } })) > 0;
+      if (createdByApprover) {
+        throw new AppError("You cannot approve a withdrawal that you created", 403, ErrorCode.FORBIDDEN);
+      }
+    }
+
     const now = new Date();
     const isExpired = row.expires_at !== null && row.expires_at <= now;
     const actualDecision = isExpired ? "EXPIRED" : decision;
     const balance = await lockBalance(tx, row.source_account_id!, row.currency_code);
 
     if (actualDecision === "APPROVED") {
+      // Rejecting stays possible, so a blocked customer's hold can be released.
+      const owner = await tx.account.findUniqueOrThrow({
+        where: { id: row.source_account_id! },
+        select: { userId: true },
+      });
+      await assertCustomerActive(tx, owner.userId);
       const metadata: Record<string, unknown> = {
         ...asMetadata(row.metadata),
         withdrawalHoldMode: asMetadata(row.metadata).withdrawalHoldMode ?? "LEGACY_DEBITED",
@@ -452,6 +475,9 @@ export const settleAdminWithdrawalPayout = async (
     const metadata = asMetadata(row.metadata);
     if (row.status !== "PROCESSING" || metadata.payoutStatus !== "AWAITING_PAYOUT") {
       throw new AppError(`Withdrawal is not awaiting payout (status: ${row.status})`, 409, ErrorCode.CONFLICT);
+    }
+    if (outcome === "PAID" && metadata.requestedByUserId === adminUserId) {
+      throw new AppError("You cannot complete a withdrawal that you created", 403, ErrorCode.FORBIDDEN);
     }
     const balance = await lockBalance(tx, row.source_account_id!, row.currency_code);
     // Withdrawals approved before this change already had the hold removed.

@@ -53,6 +53,13 @@ describe("14.2.1 Sender Account Validation", () => {
         where: { transactionId: { in: createdTransactionIds } },
       });
 
+      await prisma.transactionDecisionExplanation.deleteMany({
+        where: { transaction: { is: {
+          id: {
+            in: createdTransactionIds,
+          },
+        } } },
+      });
       await prisma.transaction.deleteMany({
         where: {
           id: {

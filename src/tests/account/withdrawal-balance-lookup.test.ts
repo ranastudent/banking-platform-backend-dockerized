@@ -1,6 +1,8 @@
 import "../setup";
 import {
+  afterAll,
   afterEach,
+  beforeAll,
   beforeEach,
   describe,
   expect,
@@ -13,11 +15,21 @@ import { prisma } from "../../config/prisma";
 import { prepareWithdrawal } from "../../transaction/services/withdrawal.service";
 import type { AuthUser } from "../../types/auth";
 import { cleanupWithdrawalTestData } from "../helpers/withdrawal-test-cleanup";
+import { createBdtRate } from "../helpers/bdtRate";
 
 describe("13.7 Withdrawal Balance Lookup", () => {
   const createdUserIds: string[] = [];
   const createdAccountIds: string[] = [];
   const createdTransactionIds: string[] = [];
+
+  let removeRate: () => Promise<void>;
+  beforeAll(async () => {
+    await prisma.currency.upsert({ where: { code: "USD" }, update: {}, create: { code: "USD", name: "USD" } });
+    removeRate = await createBdtRate("USD");
+  });
+  afterAll(async () => {
+    await removeRate();
+  });
 
   beforeEach(() => {
     createdUserIds.length = 0;

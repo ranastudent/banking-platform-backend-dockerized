@@ -1,5 +1,6 @@
 import jwt from "jsonwebtoken";
 
+import { writeSecurityAuditLogSafely } from "../../audit/audit.service";
 import { prisma } from "../../config/prisma";
 import { env } from "../../config/env";
 import { AppError } from "../../errors/AppError";
@@ -80,6 +81,15 @@ export const refreshAccessToken = async (
   }
 
   if (storedToken.revokedAt) {
+    // An old token coming back means it may have been copied: end every session.
+    await prisma.refreshToken.updateMany({
+      where: { userId: storedToken.userId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    await writeSecurityAuditLogSafely({
+      action: "REFRESH_TOKEN_REUSE_DETECTED", resource: "USER", resourceId: storedToken.userId,
+      userId: storedToken.userId, success: false, failureReason: "Revoked refresh token reused",
+    });
     throw new AppError(
       "Refresh token has been revoked",
       401,

@@ -6,44 +6,41 @@ import { ErrorCode } from "../../errors/errorCodes";
 import { getDailyWindow } from "../policies/transaction-limits.policy";
 
 /**
- * Daily limits are scoped to a source account, currency, and local business
- * day. Call these functions only after locking the account's balance row;
- * transfers and withdrawals already do so, serializing same-account writes.
+ * Limits are configured in BDT. Converts an amount with the active backend rate
+ * and fails closed when there is no trustworthy rate.
  */
-const getDailyOutgoingTotal = async (
+export const toBdt = async (
   tx: Prisma.TransactionClient,
-  args: {
-    accountId: string;
-    currencyCode: string;
-    transactionTypes: Prisma.TransactionWhereInput["type"];
-    statuses: Prisma.TransactionWhereInput["status"];
-    now?: Date;
-  },
+  currencyCode: string,
+  amount: Prisma.Decimal,
+  now: Date = new Date(),
 ): Promise<Prisma.Decimal> => {
-  const window = getDailyWindow(
-    args.now ?? new Date(),
-    env.transactionLimits.timeZone,
-  );
+  if (currencyCode === "BDT") return amount;
 
-  const result = await tx.transaction.aggregate({
-    where: {
-      sourceAccountId: args.accountId,
-      currencyCode: args.currencyCode,
-      ...(args.transactionTypes !== undefined
-        ? { type: args.transactionTypes }
-        : {}),
-      ...(args.statuses !== undefined ? { status: args.statuses } : {}),
-      createdAt: {
-        gte: window.start,
-        lt: window.end,
+  const findRate = (baseCurrency: string, quoteCurrency: string) =>
+    tx.exchangeRate.findFirst({
+      where: {
+        baseCurrency,
+        quoteCurrency,
+        status: "ACTIVE",
+        effectiveFrom: { lte: now },
+        OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }],
       },
-    },
-    _sum: {
-      amount: true,
-    },
-  });
+      orderBy: { version: "desc" },
+      select: { rate: true },
+    });
 
-  return result._sum?.amount ?? new Prisma.Decimal(0);
+  const direct = await findRate(currencyCode, "BDT");
+  if (direct) return amount.mul(direct.rate);
+
+  const reverse = await findRate("BDT", currencyCode);
+  if (reverse && !reverse.rate.isZero()) return amount.div(reverse.rate);
+
+  throw new AppError(
+    `No active exchange rate available to convert ${currencyCode} to BDT`,
+    409,
+    ErrorCode.CONFLICT,
+  );
 };
 
 const ensureDailyLimitNotExceeded = (
@@ -132,51 +129,13 @@ export const assertDailyTransferLimit = async (
     _sum: { amount: true },
   });
 
-  const toBdt = async (currencyCode: string, amount: Prisma.Decimal): Promise<Prisma.Decimal> => {
-    if (currencyCode === "BDT") return amount;
-
-    const direct = await tx.exchangeRate.findFirst({
-      where: {
-        baseCurrency: currencyCode,
-        quoteCurrency: "BDT",
-        status: "ACTIVE",
-        effectiveFrom: { lte: now },
-        OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }],
-      },
-      orderBy: { version: "desc" },
-      select: { rate: true },
-    });
-    if (direct) return amount.mul(direct.rate);
-
-    const reverse = await tx.exchangeRate.findFirst({
-      where: {
-        baseCurrency: "BDT",
-        quoteCurrency: currencyCode,
-        status: "ACTIVE",
-        effectiveFrom: { lte: now },
-        OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }],
-      },
-      orderBy: { version: "desc" },
-      select: { rate: true },
-    });
-    if (reverse && !reverse.rate.isZero()) return amount.div(reverse.rate);
-
-    // Fail closed: never allow a non-BDT transfer without a trustworthy
-    // backend exchange rate for daily-limit conversion.
-    throw new AppError(
-      `No active exchange rate available to convert ${currencyCode} to BDT`,
-      409,
-      ErrorCode.CONFLICT,
-    );
-  };
-
   let currentUsageBdt = new Prisma.Decimal(0);
   for (const row of grouped) {
     const total = row._sum.amount ?? new Prisma.Decimal(0);
-    currentUsageBdt = currentUsageBdt.add(await toBdt(row.currencyCode, total));
+    currentUsageBdt = currentUsageBdt.add(await toBdt(tx, row.currencyCode, total, now));
   }
 
-  const requestedAmountBdt = await toBdt(args.currencyCode, args.amount);
+  const requestedAmountBdt = await toBdt(tx, args.currencyCode, args.amount, now);
   const limit = new Prisma.Decimal(env.transactionLimits.dailyTransferLimit);
   const exceeds = currentUsageBdt.add(requestedAmountBdt).gt(limit);
   if (exceeds && args.onExceeded !== "REQUIRE_APPROVAL") {
@@ -199,24 +158,45 @@ export const assertDailyWithdrawalLimit = async (
     now?: Date;
   },
 ): Promise<void> => {
-  const currentTotal = await getDailyOutgoingTotal(tx, {
-    accountId: args.accountId,
-    currencyCode: args.currencyCode,
-    transactionTypes: {
-      in: ["WITHDRAWAL"],
-    },
-    // Withdrawals debit the balance when created, so pending and processing
-    // withdrawals reserve daily capacity as well as completed withdrawals.
-    statuses: {
-      in: ["PENDING", "PROCESSING", "COMPLETED"],
-    },
-    ...(args.now !== undefined ? { now: args.now } : {}),
+  // The limit belongs to the customer, not to one account. Locking the customer
+  // row serializes withdrawals made from different accounts at the same time.
+  const owner = await tx.account.findUnique({
+    where: { id: args.accountId },
+    select: { userId: true },
   });
+  if (!owner) throw new AppError("Account not found", 404, ErrorCode.RESOURCE_NOT_FOUND);
+  await tx.$queryRaw`SELECT id FROM users WHERE id = ${owner.userId}::uuid FOR NO KEY UPDATE`;
+  const accounts = await tx.account.findMany({
+    where: { userId: owner.userId },
+    select: { id: true },
+  });
+
+  const now = args.now ?? new Date();
+  const window = getDailyWindow(now, env.transactionLimits.timeZone);
+  // Withdrawals debit the balance when created, so pending and processing
+  // withdrawals reserve daily capacity as well as completed withdrawals.
+  const grouped = await tx.transaction.groupBy({
+    by: ["currencyCode"],
+    where: {
+      sourceAccountId: { in: accounts.map((account) => account.id) },
+      type: "WITHDRAWAL",
+      status: { in: ["PENDING", "PROCESSING", "COMPLETED"] },
+      createdAt: { gte: window.start, lt: window.end },
+    },
+    _sum: { amount: true },
+  });
+
+  let currentTotal = new Prisma.Decimal(0);
+  for (const row of grouped) {
+    currentTotal = currentTotal.add(
+      await toBdt(tx, row.currencyCode, row._sum.amount ?? new Prisma.Decimal(0), now),
+    );
+  }
 
   ensureDailyLimitNotExceeded(
     currentTotal,
-    args.amount,
+    await toBdt(tx, args.currencyCode, args.amount, now),
     env.transactionLimits.dailyWithdrawalLimit,
-    "Daily withdrawal limit",
+    "Daily withdrawal limit (BDT equivalent)",
   );
 };

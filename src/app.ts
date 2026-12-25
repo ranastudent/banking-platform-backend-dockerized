@@ -24,6 +24,15 @@ registerConfiguredExternalTransferAdapters();
 
 const app = express();
 
+// Number of reverse proxies in front of the app (Nginx, Render, a load
+// balancer). Without it every client appears to share the proxy's IP. It stays 0
+// when there is no proxy, because clients could otherwise fake their IP.
+const trustProxyHops = Number(process.env.TRUST_PROXY ?? "0");
+if (!Number.isInteger(trustProxyHops) || trustProxyHops < 0) {
+  throw new Error("TRUST_PROXY must be a whole number of proxy hops");
+}
+app.set("trust proxy", trustProxyHops);
+
 app.use(helmet());
 app.use(corsMiddleware);
 app.use(requestIdMiddleware);

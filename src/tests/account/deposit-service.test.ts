@@ -151,6 +151,13 @@ describe(
         where: { transactionId: { in: createdTransactionIds } },
       });
 
+      await prisma.transactionDecisionExplanation.deleteMany({
+        where: { transaction: { is: {
+            id: {
+              in: createdTransactionIds,
+            },
+          } } },
+      });
       await prisma.transaction.deleteMany({
           where: {
             id: {
@@ -595,6 +602,13 @@ describe(
             },
           });
 
+          await prisma.transactionDecisionExplanation.deleteMany({
+            where: { transaction: { is: {
+              id: {
+                in: currencyTransactionIds,
+              },
+            } } },
+          });
           await prisma.transaction.deleteMany({
             where: {
               id: {

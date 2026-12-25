@@ -139,6 +139,22 @@ const cleanup = async () => {
       },
     });
 
+    await prisma.transactionDecisionExplanation.deleteMany({
+      where: { transaction: { is: {
+        OR: [
+          {
+            sourceAccountId: {
+              in: createdAccountIds,
+            },
+          },
+          {
+            destinationAccountId: {
+              in: createdAccountIds,
+            },
+          },
+        ],
+      } } },
+    });
     await prisma.transaction.deleteMany({
       where: {
         OR: [

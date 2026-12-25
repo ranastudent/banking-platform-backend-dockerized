@@ -27,6 +27,7 @@ describe("Verify Email Controller", () => {
       .send({
         email: "verify-controller@example.com",
         otp: "123456",
+        password: "StrongPassword123!",
       });
 
     // Response assertions
@@ -52,6 +53,7 @@ describe("Verify Email Controller", () => {
       {
         email: "verify-controller@example.com",
         otp: "123456",
+        password: "StrongPassword123!",
       },
       expect.objectContaining({
         ipAddress: expect.any(String),

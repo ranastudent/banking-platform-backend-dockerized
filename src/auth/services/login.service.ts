@@ -12,6 +12,7 @@ import { hashRefreshToken } from "../utils/refreshTokenHash";
 import { writeAuditLog, writeSecurityAuditLogSafely } from "../../audit/audit.service";
 import { consumeStaffLoginChallenge, isStaffOtpRequired, startStaffLoginChallenge } from "./staff-login-otp.service";
 import type { AuditContext } from "../../audit/audit.types";
+import { isDemoEmail } from "../../demo/demo.config";
 
 const MAX_LOGIN_ATTEMPTS = 5;
 const LOCKOUT_MS = 15 * 60 * 1000;
@@ -76,7 +77,8 @@ export const loginUser = async (
     where: { id: user.id, failedLoginAttempts: { gte: MAX_LOGIN_ATTEMPTS }, lockedUntil: null },
     data: { lockedUntil: new Date(now.getTime() + LOCKOUT_MS) },
   });
-  if (attempt.count !== 1) {
+  // A demo password is public, so a visitor must not be able to lock it.
+  if (attempt.count !== 1 && !isDemoEmail(email)) {
     await writeSecurityAuditLogSafely({
       action: "LOGIN_FAILED", resource: "USER", resourceId: user.id, userId: user.id,
       success: false, failureReason: "Temporarily locked", ...auditContext,

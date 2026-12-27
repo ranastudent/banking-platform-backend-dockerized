@@ -4,6 +4,33 @@ REST API for a multi-currency banking application, built with Node.js, TypeScrip
 
 > **Portfolio project.** It does not handle real money. Payment providers run in mock or test mode, and it has not had a security or compliance audit.
 
+## Try the demo
+
+On the sign-in page, click a role under **Explore the demo**, or type an email and the password below.
+
+**Password for every demo account:** `Demo-Visitor-2026`
+
+| Role | Email | What to look at |
+|---|---|---|
+| Customer | `ayesha@demo.example` | Accounts, transfers, withdrawals, currency exchange |
+| Customer | `tanvir@demo.example` | Second customer, to send money between |
+| Customer | `nusrat@demo.example` | Third customer |
+| Admin | `admin1@demo.example` | Approvals, users, currencies, exchange rates |
+| Admin | `admin2@demo.example` | Second approver for two-person approvals |
+| Super Admin | `superadmin@demo.example` | Highest approval level, staff overview |
+| Risk Analyst | `analyst1@demo.example` | Fraud alerts, cases, held transfers |
+| Risk Analyst | `analyst2@demo.example` | Second analyst |
+| Support | `support1@demo.example` | Customer assistance |
+| Support | `support2@demo.example` | Second support agent |
+| Auditor | `auditor1@demo.example` | Read-only records and audit log |
+| Auditor | `auditor2@demo.example` | Second auditor |
+
+Staff sign-in and money movements ask for a 6-digit code. For demo accounts it is not emailed: open **Demo inbox** at the bottom right and copy it from there.
+
+Something to try: send money between two customers, then sign in as a Risk Analyst or Admin and review the held transfers.
+
+These are public demo accounts with no real money. Please do not enter real personal information.
+
 ## Features
 
 - **Accounts and money movement:** internal and external transfers, deposits, withdrawals, beneficiaries and transaction history.
@@ -146,6 +173,12 @@ Production requires HTTPS origins in `CORS_ORIGINS` and never enables the mock p
 ### Single-service hosting
 
 Where a free plan allows only one service and no separate worker, set the start command to `node scripts/start-free-host.mjs`. It applies migrations, creates the currencies and first super admin if missing, and runs the API and worker in one process. A service that sleeps when idle also pauses the scheduled jobs.
+
+## Demo mode
+
+For a public portfolio deployment, `DEMO_MODE=true` adds ready-made accounts for every role with one-click sign-in. Their one-time codes appear in an on-screen demo inbox instead of being emailed. Password, profile, staff, user-status, currency and fraud-model changes are turned off for them. All other accounts keep the normal rules.
+
+The single-service start script creates and repairs the demo data on every start. With Docker Compose, run `node dist/scripts/seed-demo.js` in the backend container. `DEMO_PASSWORD` overrides the published demo password. Demo staff can see the data of anyone who registers, so keep it on a demonstration database only. Allow for many visitors with `GENERAL_RATE_LIMIT_MAX=2000`.
 
 ## Configuration
 

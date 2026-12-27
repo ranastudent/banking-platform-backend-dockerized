@@ -26,6 +26,9 @@ import {
 } from "../../middleware/rateLimiter";
 import { authenticate } from "../../middleware/authenticate";
 import { getMe } from "../controllers/me.controller";
+import { isDemoEmail } from "../../demo/demo.config";
+import { AppError } from "../../errors/AppError";
+import { ErrorCode } from "../../errors/errorCodes";
 import {
   requestPasswordResetOtpController,
   verifyPasswordResetOtpController,
@@ -38,6 +41,13 @@ import {
 } from "../schemas/password-reset.schema";
 
 const router = Router();
+
+// Demo passwords are published; a visitor must not be able to change them.
+router.use("/reset-password", (req, _res, next) => {
+  next(isDemoEmail((req.body as { email?: unknown } | undefined)?.email)
+    ? new AppError("Password reset is turned off for demo accounts", 403, ErrorCode.FORBIDDEN)
+    : undefined);
+});
 
 router.post(
   "/register",

@@ -14,6 +14,8 @@ function runOnce(label, command, args) {
 
 runOnce("database migration", "npx", ["--no-install", "prisma", "migrate", "deploy"]);
 runOnce("first-time setup", process.execPath, ["dist/scripts/bootstrap-admin.js"]);
+// Does nothing unless DEMO_MODE=true.
+runOnce("demo setup", process.execPath, ["dist/scripts/seed-demo.js"]);
 
 await import("../dist/server.js");
 await import("../dist/jobs/worker.js");

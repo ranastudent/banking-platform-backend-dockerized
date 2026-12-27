@@ -45,6 +45,7 @@ import adminDepositRoutes from "../deposits/routes/admin-deposit.routes";
 
 import adminChangeRequestRoutes from "../admin/routes/change-request.routes";
 import staffRoutes from "../admin/routes/staff.routes";
+import demoRoutes from "../demo/demo.routes";
 import { dataAccessGuard } from "../middleware/dataAccessGuard";
 
 const router = Router();
@@ -52,6 +53,7 @@ const router = Router();
 // Records who looked at customer data, and hides parts of it from support.
 router.use(dataAccessGuard);
 
+router.use("/demo", demoRoutes);
 router.use("/auth", authRoutes);
 router.use("/admin", adminRoutes);
 router.use("/transactions", transactionRoutes);

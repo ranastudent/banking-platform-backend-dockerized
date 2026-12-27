@@ -7,6 +7,7 @@ import { AppError } from "../errors/AppError";
 import { ErrorCode } from "../errors/errorCodes";
 import type { AuthUser } from "../types/auth";
 import { extractBearerToken } from "../utils/bearerToken";
+import { isBlockedForDemo, isDemoEmail } from "../demo/demo.config";
 
 export const authenticate = (
   req: Request,
@@ -119,6 +120,10 @@ export const authenticate = (
         }
         if (current.status !== "ACTIVE") {
           next(new AppError("Your account is not active", 403, ErrorCode.FORBIDDEN));
+          return;
+        }
+        if (isDemoEmail(user.email) && isBlockedForDemo(req.method, req.originalUrl)) {
+          next(new AppError("This action is turned off for demo accounts", 403, ErrorCode.FORBIDDEN));
           return;
         }
         req.user = { ...user, role: current.role, status: current.status };

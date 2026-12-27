@@ -4,6 +4,7 @@ import { ErrorCode } from "../../errors/errorCodes";
 import { sendEmail } from "../../utils/mailer";
 import { generateOtp } from "../utils/otp";
 import { compareOtp, hashOtp } from "../utils/otpHash";
+import { isDemoEmail } from "../../demo/demo.config";
 
 const OTP_TTL_MS = 5 * 60 * 1000;
 const MAX_ATTEMPTS = 5;
@@ -26,7 +27,8 @@ export const startStaffLoginChallenge = async (user: { id: string; email: string
   const recent = await prisma.loginOtp.count({
     where: { userId: user.id, createdAt: { gte: new Date(Date.now() - WINDOW_MS) } },
   });
-  if (recent >= MAX_CODES_PER_WINDOW) {
+  // Many visitors share a demo account.
+  if (recent >= MAX_CODES_PER_WINDOW && !isDemoEmail(user.email)) {
     throw new AppError("Too many sign-in codes requested. Try again in 15 minutes", 429, ErrorCode.CONFLICT);
   }
 

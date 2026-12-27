@@ -1,6 +1,8 @@
 import nodemailer from "nodemailer";
 
 import { emailConfig } from "../config/email";
+import { isDemoEmail } from "../demo/demo.config";
+import { storeDemoMail } from "../demo/demo.inbox";
 
 // Mailpit is a local development/test SMTP sink and does not require
 // SMTP authentication. Real SMTP providers continue to use configured
@@ -33,6 +35,12 @@ export const sendEmail = async ({
   subject: string;
   html: string;
 }) => {
+  // Demo addresses do not exist: show the message on screen instead.
+  if (isDemoEmail(to)) {
+    await storeDemoMail(to, subject, html);
+    return;
+  }
+
   await transporter.sendMail({
     from: `"${emailConfig.fromName}" <${emailConfig.from}>`,
     to,

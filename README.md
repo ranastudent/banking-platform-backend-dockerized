@@ -143,6 +143,10 @@ It creates the five supported currencies, their empty reserves and one Super Adm
 
 Production requires HTTPS origins in `CORS_ORIGINS` and never enables the mock payment provider. For test money on a demo server, use `PAYMENT_PROVIDER_MODE=sandbox` with Stripe test keys.
 
+### Single-service hosting
+
+Where a free plan allows only one service and no separate worker, set the start command to `node scripts/start-free-host.mjs`. It applies migrations, creates the currencies and first super admin if missing, and runs the API and worker in one process. A service that sleeps when idle also pauses the scheduled jobs.
+
 ## Configuration
 
 Common optional settings. See `src/config/env.ts` for validation and defaults.

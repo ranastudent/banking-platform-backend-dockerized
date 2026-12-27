@@ -54,6 +54,7 @@ COPY --chown=node:node package.json package-lock.json ./
 COPY --chown=node:node prisma ./prisma
 COPY --chown=node:node prisma.config.ts ./
 COPY --chown=node:node docs ./docs
+COPY --chown=node:node scripts ./scripts
 
 USER node
 EXPOSE 5000

@@ -105,7 +105,7 @@ jobs:
 
       TRANSACTION_LIMIT_TIME_ZONE: Asia/Dhaka
       DAILY_WITHDRAWAL_LIMIT: "100000.00"
-      DAILY_TRANSFER_LIMIT: "100000.00"
+      DAILY_TRANSFER_LIMIT: "25000.00"
       TRANSFER_MAX_AMOUNT: "50000.00"
       TRANSFER_MIN_AMOUNT: "1.00"
 
@@ -175,13 +175,16 @@ jobs:
 
           TRANSACTION_LIMIT_TIME_ZONE=Asia/Dhaka
           DAILY_WITHDRAWAL_LIMIT=100000.00
-          DAILY_TRANSFER_LIMIT=100000.00
+          DAILY_TRANSFER_LIMIT=25000.00
           TRANSFER_MAX_AMOUNT=50000.00
           TRANSFER_MIN_AMOUNT=1.00
           EOF
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Generate Prisma client
+        run: npm run prisma:generate
 
       - name: Validate Prisma schema
         run: npm run prisma:validate

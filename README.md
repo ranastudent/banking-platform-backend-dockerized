@@ -1,57 +1,185 @@
 # Banking Platform Backend
 
-Node.js + Express + TypeScript API backend with PostgreSQL, Prisma, Redis, background jobs, and deposit APIs.
+REST API for a multi-currency banking application, built with Node.js, TypeScript, PostgreSQL and Redis. It covers accounts, money movement, foreign exchange, role based back office operations, rule based risk checks and a fraud model running in shadow mode.
 
-## Requirements
-- Node.js 22.18+ (Node 22 LTS recommended)
-- npm 10+
-- Docker Desktop (recommended for PostgreSQL, Redis, and Mailpit)
+> **Portfolio project.** It does not handle real money. Payment providers run in mock or test mode, and it has not had a security or compliance audit.
 
-## Run with Docker Compose (recommended)
-1. Copy `.env.docker.example` to `.env.docker` and change local-only credentials if needed.
-2. Start the stack from this directory:
+## Features
 
-```powershell
-docker compose up -d --build
-docker compose ps
-docker compose logs -f backend
+- **Accounts and money movement:** internal and external transfers, deposits, withdrawals, beneficiaries and transaction history.
+- **Financial integrity:** balance locking with a fixed lock order, ledger entries, idempotency keys and database constraints against negative balances.
+- **Foreign exchange:** currencies, exchange rates, reserves and approval workflows.
+- **Authentication:** JWT access and refresh tokens, email OTP, token revocation and rate limiting.
+- **Roles:** Customer, Support, Auditor (read only), Risk Analyst, Admin and Super Admin.
+- **Two person approval:** sensitive administrative changes need a second admin.
+- **Risk and fraud:** rule based risk scoring, held transfers, alerts, cases, account freeze requests, customer appeals and security incidents.
+- **Audit:** audit logs for administrative and data access actions.
+
+## Tech stack
+
+| Area | Technology |
+|---|---|
+| Runtime | Node.js 22, TypeScript (ES modules), Express 5 |
+| Data | PostgreSQL 17, Prisma 7 |
+| Cache and queues | Redis 7, BullMQ |
+| Validation and security | Zod, Helmet, bcrypt, JWT |
+| Fraud scoring | Python, FastAPI, ONNX Runtime |
+| Testing | Vitest, Supertest, k6 |
+| Delivery | Docker Compose, GitHub Actions |
+
+## Architecture
+
+```text
+Client ──► API (Express) ──► PostgreSQL
+               │                 ▲
+               ▼                 │
+             Redis ──► Worker (BullMQ, outbox, monitoring)
+                                 │
+                                 ▼
+                       ML service (shadow scoring)
 ```
 
-Compose runs the migration service before the API and worker. The API is exposed on `http://127.0.0.1:5000`; health is at `/health`.
+The API writes follow-up work to an outbox table in the same database transaction as the change itself. The worker publishes it, sends notifications, runs monitoring and requests fraud scores, so a slow or unavailable dependency does not delay a transfer.
 
-## Run the API on Windows with Docker services
-1. Start infrastructure only:
+## Getting started
 
-```powershell
-docker compose up -d postgres redis mailpit
+### Prerequisites
+
+- Docker Desktop with Docker Compose
+- Node.js 22.18+ and npm 10+ (only to run the API outside Docker)
+
+### 1. Configure the environment
+
+Create `.env.docker` in the project root. Never commit it.
+
+```dotenv
+NODE_ENV=development
+PORT=5000
+
+POSTGRES_PASSWORD=<database password>
+TEST_POSTGRES_PASSWORD=<test database password>
+DATABASE_URL=postgresql://banking_app:<database password>@postgres:5432/banking_dev?schema=public
+REDIS_URL=redis://redis:6379/0
+
+JWT_ACCESS_SECRET=<random string, 32+ characters>
+JWT_REFRESH_SECRET=<a different random string, 32+ characters>
+CORS_ORIGINS=http://localhost:5173
+
+SMTP_HOST=mailpit
+SMTP_PORT=1025
+SMTP_USER=local
+SMTP_PASSWORD=local
+EMAIL_FROM=no-reply@example.test
+
+PAYMENT_PROVIDER_MODE=mock
+PAYMENT_SIMULATOR_ENABLED=true
+
+# Seeded staff accounts (passwords need 12+ characters)
+DEFAULT_ADMIN_EMAIL=admin@example.test
+DEFAULT_ADMIN_PASSWORD=<password>
+SECOND_ADMIN_EMAIL=admin2@example.test
+SECOND_ADMIN_PASSWORD=<password>
+DEFAULT_SUPPORT_EMAIL=support@example.test
+DEFAULT_SUPPORT_PASSWORD=<password>
+DEFAULT_AUDITOR_EMAIL=auditor@example.test
+DEFAULT_AUDITOR_PASSWORD=<password>
+RISK_ANALYST_EMAIL=analyst@example.test
+RISK_ANALYST_PASSWORD=<password>
 ```
 
-2. Copy `.env.local.example` to `.env` and use local host ports (PostgreSQL 5433, Redis 6381).
-3. Install dependencies and apply migrations:
+### 2. Start the stack
 
-```powershell
+```bash
+docker compose --env-file .env.docker up -d --build
+docker compose --env-file .env.docker ps
+```
+
+Migrations run before the API and worker start. `docker-compose.override.yml` is loaded automatically and adds the ML service.
+
+### 3. Seed development data
+
+```bash
+docker compose --env-file .env.docker --profile seed run --rm --build -e DOCKERIZED=true seed
+```
+
+The seed only runs in a Dockerized development environment.
+
+| Service | Address |
+|---|---|
+| API | `http://127.0.0.1:5000/api/v1` |
+| Health and readiness | `/health`, `/ready` |
+| API documentation (Swagger, not in production) | `http://127.0.0.1:5000/api-docs` |
+| Mailpit, for OTP and other email | `http://127.0.0.1:8025` |
+| PostgreSQL | `127.0.0.1:5433` |
+| Redis | `127.0.0.1:6381` |
+
+### Running the API on the host
+
+```bash
+docker compose --env-file .env.docker up -d postgres redis mailpit
 npm ci
+npx prisma generate
 npx prisma migrate deploy
 npm run dev
+npx tsx src/jobs/worker.ts   # in a second terminal
 ```
 
-The backend development command is `tsx watch src/server.ts`. This is an API server; it does not run Vite or React.
+For this mode, create a `.env` with the same variables, using `localhost:5433` for PostgreSQL, `localhost:6381` for Redis and `localhost` for SMTP.
 
-## Database migrations
-Use `npx prisma migrate deploy` for applying committed migrations. Do not use `prisma migrate reset` or `db push` against a database containing data unless you intentionally want to change/reset it.
+## Configuration
 
-## Integration tests
-Integration tests use a dedicated test database and Redis. Copy `.env.test.example` to `.env.test`, configure the test-only credentials, and start isolated services:
+Common optional settings. See `src/config/env.ts` for validation and defaults.
 
-```powershell
-docker compose --profile test up -d test-postgres test-redis
-npm run test:run
+| Variable | Purpose |
+|---|---|
+| `TRANSFER_MIN_AMOUNT`, `TRANSFER_MAX_AMOUNT` | Per transfer limits |
+| `DAILY_TRANSFER_LIMIT`, `DAILY_WITHDRAWAL_LIMIT` | Daily limits in BDT |
+| `TRANSACTION_LIMIT_TIME_ZONE` | Business time zone, for example `Asia/Dhaka` |
+| `RISK_ANALYST_MAX_DECISION_BDT` | Held transfers below this can be decided by an analyst |
+| `RISK_SUPER_ADMIN_MIN_BDT` | Held transfers from this amount need a Super Admin |
+| `TRANSACTION_OTP_REQUIRED`, `STAFF_LOGIN_OTP_REQUIRED` | OTP requirements |
+| `TRUST_PROXY` | Number of reverse proxies in front of the API |
+| `FRAUD_MODEL_INFERENCE_URL` | ML service endpoint (set by the Compose override) |
+| `FRAUD_MODEL_BDT_PER_UNIT` | Amount scaling for the model, default `120` |
+
+## Fraud model (shadow mode)
+
+`ml-service/` serves a pre-trained ONNX model, [`MuhFawad1/fraud-scoring-model`](https://huggingface.co/MuhFawad1/fraud-scoring-model) (MIT licence). Outgoing transactions are scored and the result is stored next to the rule engine's decision. A score **never** holds money, raises an alert or notifies a customer.
+
+To enable it, an admin registers the running model on the Fraud Models page, then validates, approves and deploys it. A second admin confirms approval and deployment.
+
+Limitations:
+
+- The author trained the model on synthetic card data and does not offer it for real payment decisions. Its accuracy on this application has not been measured.
+- It can score small, rapid transfers as highly suspicious (false positives).
+- Location and merchant category inputs are always zero, because the application does not collect them.
+
+## Testing
+
+Tests use a separate PostgreSQL database and Redis. Create `.env.test` with test-only values (never point it at development or production data). Besides the variables above it needs `TEST_DATABASE_NAME`, `TEST_DATABASE_HOST`, `TEST_REDIS_HOST`, `PRODUCTION_DATABASE_HOST` and `PRODUCTION_REDIS_HOST`, which guard against running tests on real data; `.github/workflows/ci.yml` shows a complete example. Then run:
+
+```bash
+docker compose --env-file .env.docker --profile test run --rm --build test-runner
 ```
 
-Never point `.env.test` to production or your normal development database.
+`npm run typecheck` checks types, and `k6/` holds load test scripts.
 
-## Environment files
-Only `.env.example`, `.env.docker.example`, `.env.local.example`, and `.env.test.example` templates are included. Real `.env`, `.env.docker`, and `.env.test` files are intentionally excluded from this ZIP. Create local environment files from the examples.
+## Project structure
 
-## Important
-This is a development/portfolio banking application. Use isolated test accounts and mock providers; do not connect real customer funds or payment rails without a formal security, compliance, and provider-integration review.
+```text
+src/
+  auth/ account/ user/          identity and accounts
+  transaction/ deposits/        money movement and providers
+  admin/ support/ auditor/      back office APIs
+  risk/ monitoring/             risk rules, investigation, fraud scoring
+  jobs/ notifications/          background processing
+  middleware/ config/ utils/    cross-cutting concerns
+  tests/                        integration and unit tests
+prisma/                         schema, migrations and seed
+ml-service/                     fraud scoring service
+docs/openapi.json               API specification
+```
+
+## Database changes
+
+Apply committed migrations with `npx prisma migrate deploy`. Do not run `prisma migrate reset` or `db push` against a database that holds data.

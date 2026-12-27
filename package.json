@@ -16,6 +16,8 @@
     "test:run": "vitest run",
     "test:watch": "vitest",
     "prisma:generate": "prisma generate",
+    "prisma:validate": "prisma validate",
+    "test:prepare": "tsx src/tests/docker/prepare-test-database.ts",
     "prisma:migrate:deploy": "prisma migrate deploy",
     "prisma:migrate:dev": "prisma migrate dev",
     "prisma:seed": "prisma db seed"

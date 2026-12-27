@@ -11,7 +11,7 @@ import app from "../../app";
  * unauthenticated requests. They intentionally do not create financial data.
  *
  * Run only with the isolated .env.test database/Redis described in
- * src/tests/TEST-ENVIRONMENT.md.
+ * the Testing section of README.md.
  */
 describe("Backend API smoke checks", () => {
   it("GET /health reports PostgreSQL and Redis connectivity", async () => {

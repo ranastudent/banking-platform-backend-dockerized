@@ -1,4 +1,6 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "../../config/prisma";
+import { toBdt } from "../../transaction/services/transaction-limits.service";
 import { env } from "../../config/env";
 import { AppError } from "../../errors/AppError";
 import { ErrorCode } from "../../errors/errorCodes";
@@ -30,16 +32,27 @@ export const assessTransferRisk = async (input: {
       prisma.transaction.count({
         where: { sourceAccountId: senderAccountId, type: { in: ["INTERNAL_TRANSFER", "EXTERNAL_TRANSFER"] }, status: "FAILED", createdAt: { gte: hourAgo } },
       }),
-      prisma.transaction.aggregate({
+      prisma.transaction.groupBy({
+        by: ["currencyCode"],
         where: { sourceAccountId: senderAccountId, type: { in: ["INTERNAL_TRANSFER", "EXTERNAL_TRANSFER"] }, status: "COMPLETED", createdAt: { gte: hourAgo } },
-        _avg: { amount: true },
+        _sum: { amount: true },
+        _count: { _all: true },
       }),
       recordTransferVelocity(userId, senderAccountId),
     ]);
 
-    const amount = Number(transfer.amount);
-    if (!Number.isFinite(amount) || amount <= 0) {
+    const requested = Number(transfer.amount);
+    if (!Number.isFinite(requested) || requested <= 0) {
       throw new AppError("Invalid transfer amount for risk assessment", 400, ErrorCode.BAD_REQUEST);
+    }
+
+    // Risk thresholds are BDT values, so every amount is converted first.
+    const amount = Number(await toBdt(prisma, transfer.currency, new Prisma.Decimal(transfer.amount)));
+    let recentTotalBdt = new Prisma.Decimal(0);
+    let recentCount = 0;
+    for (const row of recentTransfers) {
+      recentTotalBdt = recentTotalBdt.add(await toBdt(prisma, row.currencyCode, row._sum.amount ?? new Prisma.Decimal(0)));
+      recentCount += row._count._all;
     }
 
     const localHour = Number(
@@ -56,12 +69,12 @@ export const assessTransferRisk = async (input: {
       receiverAccountId,
       receiverAccountNumber,
       amount,
-      currency: transfer.currency,
+      currency: "BDT",
       isNewBeneficiary: !beneficiary,
       failedAttemptsLastHour: failedAttempts,
       transfersLastHour: velocity.transfersLastHour,
       transfersLastMinute: velocity.transfersLastMinute,
-      averageCompletedTransferAmount: recentTransfers._avg.amount ? Number(recentTransfers._avg.amount) : null,
+      averageCompletedTransferAmount: recentCount ? Number(recentTotalBdt.div(recentCount)) : null,
       hourOfDay: localHour,
     });
   } catch (error) {

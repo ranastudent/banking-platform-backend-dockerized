@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../../config/prisma";
 import { AppError } from "../../errors/AppError";
 import { ErrorCode } from "../../errors/errorCodes";
@@ -63,14 +64,98 @@ export const getAdminCurrencyByCode = async (
   return currency;
 };
 
+/*
+ * A currency must not be disabled while it is still actively used by
+ * financial records.
+ */
+export const assertCurrencyCanBeDisabled = async (tx: Prisma.TransactionClient, code: string) => {
+  const activeExchangeRate = await tx.exchangeRate.findFirst({
+    where: {
+      status: "ACTIVE",
+      OR: [
+        {
+          baseCurrency: code,
+        },
+        {
+          quoteCurrency: code,
+        },
+      ],
+      AND: [{ OR: [{ effectiveTo: null }, { effectiveTo: { gt: new Date() } }] }],
+    },
+    select: {
+      id: true,
+    },
+  });
+
+  if (activeExchangeRate) {
+    throw new AppError(
+      "Currency cannot be deactivated while active exchange rates exist",
+      409,
+      ErrorCode.CONFLICT,
+    );
+  }
+
+  const nonZeroBalance = await tx.accountBalance.findFirst({
+    where: {
+      currencyCode: code,
+      OR: [
+        {
+          availableBalance: {
+            gt: 0,
+          },
+        },
+        {
+          lockedBalance: {
+            gt: 0,
+          },
+        },
+      ],
+    },
+    select: {
+      id: true,
+    },
+  });
+
+  if (nonZeroBalance) {
+    throw new AppError(
+      "Currency cannot be deactivated while customer balances exist",
+      409,
+      ErrorCode.CONFLICT,
+    );
+  }
+
+  const reserve = await tx.currencyReserve.findUnique({
+    where: {
+      currencyCode: code,
+    },
+    select: {
+      availableReserve: true,
+      lockedReserve: true,
+    },
+  });
+
+  if (
+    reserve &&
+    (reserve.availableReserve.gt(0) ||
+      reserve.lockedReserve.gt(0))
+  ) {
+    throw new AppError(
+      "Currency cannot be deactivated while reserve funds exist",
+      409,
+      ErrorCode.CONFLICT,
+    );
+  }
+};
+
 export const changeAdminCurrencyStatus = async (
   code: string,
   isActive: boolean,
   adminUserId: string,
   ipAddress: string | undefined,
   userAgent: string | undefined,
+  client?: Prisma.TransactionClient,
 ) => {
-  return prisma.$transaction(async (tx) => {
+  const run = async (tx: Prisma.TransactionClient) => {
     const currency = await tx.currency.findUnique({
       where: {
         code,
@@ -100,90 +185,7 @@ export const changeAdminCurrencyStatus = async (
       );
     }
 
-    /*
-     * Deactivation safety checks.
-     *
-     * A currency must not be disabled while it is still
-     * actively used by financial records.
-     */
-    if (!isActive) {
-      const activeExchangeRate = await tx.exchangeRate.findFirst({
-        where: {
-          status: "ACTIVE",
-          OR: [
-            {
-              baseCurrency: code,
-            },
-            {
-              quoteCurrency: code,
-            },
-          ],
-          AND: [{ OR: [{ effectiveTo: null }, { effectiveTo: { gt: new Date() } }] }],
-        },
-        select: {
-          id: true,
-        },
-      });
-
-      if (activeExchangeRate) {
-        throw new AppError(
-          "Currency cannot be deactivated while active exchange rates exist",
-          409,
-          ErrorCode.CONFLICT,
-        );
-      }
-
-      const nonZeroBalance = await tx.accountBalance.findFirst({
-        where: {
-          currencyCode: code,
-          OR: [
-            {
-              availableBalance: {
-                gt: 0,
-              },
-            },
-            {
-              lockedBalance: {
-                gt: 0,
-              },
-            },
-          ],
-        },
-        select: {
-          id: true,
-        },
-      });
-
-      if (nonZeroBalance) {
-        throw new AppError(
-          "Currency cannot be deactivated while customer balances exist",
-          409,
-          ErrorCode.CONFLICT,
-        );
-      }
-
-      const reserve = await tx.currencyReserve.findUnique({
-        where: {
-          currencyCode: code,
-        },
-        select: {
-          availableReserve: true,
-          lockedReserve: true,
-        },
-      });
-
-      if (
-        reserve &&
-        (reserve.availableReserve.gt(0) ||
-          reserve.lockedReserve.gt(0))
-      ) {
-        throw new AppError(
-          "Currency cannot be deactivated while reserve funds exist",
-          409,
-          ErrorCode.CONFLICT,
-        );
-      }
-    }
+    if (!isActive) await assertCurrencyCanBeDisabled(tx, code);
 
     const updatedCurrency = await tx.currency.update({
       where: {
@@ -214,5 +216,6 @@ export const changeAdminCurrencyStatus = async (
     });
 
     return updatedCurrency;
-  });
+  };
+  return client ? run(client) : prisma.$transaction(run);
 };

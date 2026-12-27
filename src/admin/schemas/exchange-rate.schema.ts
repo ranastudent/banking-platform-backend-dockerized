@@ -29,9 +29,8 @@ export const createExchangeRateSchema = z
       .max(100)
       .optional(),
 
-    version: z.coerce.number().int().min(1),
-
-    effectiveFrom: z.coerce.date(),
+    // The version is assigned by the server; a value sent by a client is ignored.
+    effectiveFrom: z.coerce.date().optional(),
 
     effectiveTo: z.coerce.date().nullable().optional(),
 
@@ -51,7 +50,7 @@ export const createExchangeRateSchema = z
     if (
       data.effectiveTo !== null &&
       data.effectiveTo !== undefined &&
-      data.effectiveTo <= data.effectiveFrom
+      data.effectiveTo <= (data.effectiveFrom ?? new Date())
     ) {
       ctx.addIssue({
         code: "custom",
@@ -86,3 +85,7 @@ export const createExchangeRateSchema = z
 export type CreateExchangeRateInput = z.infer<
   typeof createExchangeRateSchema
 >;
+export const exchangeRateDecisionSchema = z.object({
+  decision: z.enum(["APPROVED", "REJECTED"]),
+  comment: z.string().trim().max(500).optional(),
+});

@@ -1,6 +1,5 @@
 import type { Request, Response } from "express";
 import { createHash } from "node:crypto";
-import { Prisma } from "@prisma/client";
 import { prisma } from "../../config/prisma";
 import { AppError } from "../../errors/AppError";
 import { ErrorCode } from "../../errors/errorCodes";
@@ -11,6 +10,9 @@ import { EXTERNAL_DEPOSIT_PROVIDERS } from "../types/deposit.types";
 import { normalizeProviderSlug, hasDepositProviderAdapter, getDepositProviderAdapter } from "../providers/provider.registry";
 import { adminReconcileSchema } from "../schemas/deposit.schema";
 import { writeAuditLog } from "../../audit/audit.service";
+import { Prisma } from "@prisma/client";
+import { fromBdt } from "../../transaction/services/transaction-limits.service";
+import { findLimitCurrency } from "../../transaction/services/limit-summary.service";
 
 const requireUser = (req: Request) => {
   if (!req.user) throw new AppError("Authentication required", 401, ErrorCode.UNAUTHORIZED);
@@ -56,16 +58,20 @@ export const getDepositMethods = async (req: Request, res: Response): Promise<vo
 
 export const getDepositLimits = async (req: Request, res: Response): Promise<void> => {
   requireUser(req);
+  const { code, decimalPlaces } = await findLimitCurrency(req.query.currency);
+  const convert = async (value: Prisma.Decimal, rounding: "up" | "down" = "down") =>
+    (await fromBdt(prisma, code, value, decimalPlaces, rounding)).toString();
   res.json({
     success: true,
     data: {
-      minimum: depositConfig.minimum.toString(),
-      maximum: depositConfig.maximum.toString(),
-      daily: depositConfig.dailyLimit.toString(),
-      monthly: depositConfig.monthlyLimit.toString(),
+      currency: code,
+      minimum: await convert(depositConfig.minimum, "up"),
+      maximum: await convert(depositConfig.maximum),
+      daily: await convert(depositConfig.dailyLimit),
+      monthly: await convert(depositConfig.monthlyLimit),
+      baseCurrency: "BDT",
       feeRateBps: depositConfig.feeRateBps,
       fixedFee: depositConfig.fixedFee.toString(),
-      currency: "per supported currency",
     },
     requestId: req.requestId,
   });

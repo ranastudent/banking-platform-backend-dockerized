@@ -4,6 +4,8 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../../config/prisma";
 import { AppError } from "../../errors/AppError";
 import { ErrorCode } from "../../errors/errorCodes";
+import { assertCustomerFxLimits } from "./transaction-limits.service";
+import { effectiveFxStatus } from "./fx-approval.rules";
 import type { AuthUser } from "../../types/auth";
 import type { CustomerFxInput } from "../schemas/customer-fx.schema";
 
@@ -13,6 +15,9 @@ export const exchangeCustomerCurrency = async (user: AuthUser, input: CustomerFx
   }
 
   return prisma.$transaction(async (tx) => {
+    // Customer row first (same order as the other money paths), so parallel
+    // exchanges from two accounts cannot both use the same daily allowance.
+    await tx.$queryRaw`SELECT id FROM users WHERE id = ${user.id}::uuid FOR NO KEY UPDATE`;
     const accounts = await tx.$queryRaw<Array<{id:string; user_id:string; status:string}>>`
       SELECT id, user_id, status FROM accounts WHERE id = CAST(${input.accountId} AS uuid) FOR UPDATE`;
     const account = accounts[0];
@@ -42,6 +47,31 @@ export const exchangeCustomerCurrency = async (user: AuthUser, input: CustomerFx
     const appliedRate = rate.buyRate ?? rate.rate;
     const targetAmount = sourceAmount.mul(appliedRate).toDecimalPlaces(targetCurrency.decimalPlaces, Prisma.Decimal.ROUND_DOWN);
     if (targetAmount.lte(0)) throw new AppError("Calculated exchange amount is invalid", 400, ErrorCode.VALIDATION_ERROR);
+
+    if (input.fxRequestId) {
+      // Locked so that one approval cannot be spent by two exchanges at once.
+      await tx.$queryRaw`SELECT id FROM foreign_currency_requests WHERE id = ${input.fxRequestId}::uuid FOR UPDATE`;
+      const approval = await tx.foreignCurrencyRequest.findUnique({ where: { id: input.fxRequestId } });
+      if (!approval || approval.userId !== user.id) {
+        throw new AppError("FX approval not found", 404, ErrorCode.RESOURCE_NOT_FOUND);
+      }
+      const status = effectiveFxStatus(approval);
+      if (status !== "APPROVED") {
+        throw new AppError(`This FX request cannot be used: it is ${status}`, 409, ErrorCode.CONFLICT);
+      }
+      if (approval.accountId !== input.accountId || approval.sourceCurrency !== input.sourceCurrency || approval.requestedCurrency !== input.targetCurrency) {
+        throw new AppError("The approval is for a different account or currency pair", 409, ErrorCode.CONFLICT);
+      }
+      if (targetAmount.gt(approval.requestedAmount)) {
+        throw new AppError(
+          `The approval covers at most ${approval.requestedAmount.toString()} ${approval.requestedCurrency}`,
+          409,
+          ErrorCode.TRANSACTION_LIMIT_EXCEEDED,
+        );
+      }
+    } else {
+      await assertCustomerFxLimits(tx, { userId: user.id, currencyCode: input.sourceCurrency, amount: sourceAmount });
+    }
 
     const balances = await tx.$queryRaw<Array<{id:string;currency_code:string;available_balance:Prisma.Decimal;locked_balance:Prisma.Decimal}>>`
       SELECT id, currency_code, available_balance, locked_balance FROM account_balances
@@ -89,6 +119,13 @@ export const exchangeCustomerCurrency = async (user: AuthUser, input: CustomerFx
         sourceAmount:sourceAmount.toString(),targetAmount:targetAmount.toString(),rate:appliedRate.toString(),rateId:rate.id,
         treasurySourceMovement:"INCREASE",treasuryTargetMovement:"DECREASE"},
     }});
+
+    if (input.fxRequestId) {
+      await tx.foreignCurrencyRequest.update({
+        where: { id: input.fxRequestId },
+        data: { status: "USED", usedAt: new Date(), usedTransactionId: transaction.id },
+      });
+    }
 
     await tx.ledgerEntry.createMany({data:[
       {transactionId:transaction.id,accountId:input.accountId,currencyCode:input.sourceCurrency,entryType:"DEBIT",amount:sourceAmount,balanceBefore:sourceBalance.available_balance,balanceAfter:sourceAfter},

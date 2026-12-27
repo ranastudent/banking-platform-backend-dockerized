@@ -4,6 +4,8 @@ import { AppError } from "../../errors/AppError";
 import { ErrorCode } from "../../errors/errorCodes";
 import { writeAuditLog } from "../../audit/audit.service";
 
+import { assertMayReviewAppeal } from "../services/appeal-authority";
+
 const db = prisma as any;
 export const listDecisionAppeals = async (req: Request, res: Response) => {
   const page = Math.max(1, Number(req.query.page ?? 1));
@@ -21,7 +23,13 @@ export const listDecisionAppeals = async (req: Request, res: Response) => {
     }),
     db.decisionAppeal.count({ where }),
   ]);
-  res.json({ success: true, data: items, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }, requestId: req.requestId });
+  // Tells the page whether to offer the buttons to this viewer.
+  const data = await Promise.all(items.map(async (item: any) => ({
+    ...item,
+    viewerCanReview: !["APPROVED", "REJECTED", "CLOSED"].includes(item.status)
+      && await assertMayReviewAppeal(db, req.user!.id, item.decisionExplanationId).then(() => true, () => false),
+  })));
+  res.json({ success: true, data, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }, requestId: req.requestId });
 };
 export const getDecisionAppeal = async (req: Request, res: Response) => {
   const id = req.params.appealId;
@@ -49,6 +57,7 @@ export const reviewDecisionAppeal = async (req: Request, res: Response) => {
   }
   const existing = await db.decisionAppeal.findUnique({ where: { id } });
   if (!existing) throw new AppError("Decision appeal not found", 404, ErrorCode.RESOURCE_NOT_FOUND);
+  await assertMayReviewAppeal(db, req.user!.id, existing.decisionExplanationId);
   if (existing.status === status) {
     throw new AppError("Appeal is already in the requested status", 409, ErrorCode.CONFLICT);
   }

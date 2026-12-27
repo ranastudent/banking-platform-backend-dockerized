@@ -48,7 +48,7 @@ export const getUsers = async (
     );
   }
 
-  const result = await getAdminUsers(page, limit);
+  const result = await getAdminUsers(page, limit, req.user?.id);
 
   res.status(200).json({
     success: true,

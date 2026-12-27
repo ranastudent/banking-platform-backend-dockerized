@@ -11,18 +11,26 @@ const SAFE_USER_SELECT = {
   email: true,
   phone: true,
   role: true,
+  isSuperAdmin: true,
   status: true,
   emailVerifiedAt: true,
   createdAt: true,
 } as const;
 
+// An admin account can be blocked or suspended only by a super admin.
+const mayChangeStatus = (
+  viewer: { id: string; role: string; isSuperAdmin: boolean },
+  target: { id: string; role: string },
+) => viewer.role === "ADMIN" && target.id !== viewer.id && (target.role === "CUSTOMER" || viewer.isSuperAdmin);
+
 export const getAdminUsers = async (
   page: number,
   limit: number,
+  viewerId?: string,
 ) => {
   const skip = (page - 1) * limit;
 
-  return cacheService.getOrSet(
+  const result = await cacheService.getOrSet(
     cacheKeys.adminUserList(page, limit),
     async () => {
       const [users, total] = await prisma.$transaction([
@@ -50,6 +58,14 @@ export const getAdminUsers = async (
     15,
     [cacheGroups.adminUsers],
   );
+
+  if (!viewerId) return result;
+  // Added after the cache, which is shared by every admin.
+  const viewer = await prisma.user.findUnique({ where: { id: viewerId }, select: { id: true, role: true, isSuperAdmin: true } });
+  return {
+    ...result,
+    users: result.users.map((user) => ({ ...user, canChangeStatus: !!viewer && mayChangeStatus(viewer, user) })),
+  };
 };
 
 export const getAdminUserById = async (userId: string) => {
@@ -82,6 +98,16 @@ export const updateAdminUserStatus = async (
   userAgent?: string,
   requestId?: string,
 ) => {
+  // Another admin must do this, so an admin can never lock themselves (or the
+  // whole back office) out.
+  if (userId === adminUserId) {
+    throw new AppError(
+      "You cannot change the status of your own account",
+      403,
+      ErrorCode.FORBIDDEN,
+    );
+  }
+
   const updatedUser = await prisma.$transaction(async (tx) => {
     const user = await tx.user.findUnique({
       where: {
@@ -89,6 +115,7 @@ export const updateAdminUserStatus = async (
       },
       select: {
         id: true,
+        role: true,
         status: true,
       },
     });
@@ -99,6 +126,17 @@ export const updateAdminUserStatus = async (
         404,
         ErrorCode.RESOURCE_NOT_FOUND,
       );
+    }
+
+    if (user.role !== "CUSTOMER") {
+      const actor = await tx.user.findUnique({ where: { id: adminUserId }, select: { id: true, role: true, isSuperAdmin: true } });
+      if (!actor || !mayChangeStatus(actor, user)) {
+        throw new AppError(
+          "Only a super admin can change the status of a staff account",
+          403,
+          ErrorCode.FORBIDDEN,
+        );
+      }
     }
 
     // No real change → no audit entry

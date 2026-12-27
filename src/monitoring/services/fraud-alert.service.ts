@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { prisma } from "../../config/prisma";
+import { AppError } from "../../errors/AppError";
+import { ErrorCode } from "../../errors/errorCodes";
 const db = prisma as any;
 
 const severityRank: Record<string, number> = { LOW: 1, MEDIUM: 2, HIGH: 3, CRITICAL: 4 };
@@ -19,7 +21,7 @@ export const createFraudAlert = async (input: {
 
 export const createCaseFromAlert = async (alertId: string, actorId?: string) => {
   const alert = await db.fraudAlert.findUnique({ where: { id: alertId } });
-  if (!alert) throw new Error("Fraud alert not found");
+  if (!alert) throw new AppError("Fraud alert not found", 404, ErrorCode.RESOURCE_NOT_FOUND);
   const existing = await db.fraudCaseAlert.findFirst({ where: { fraudAlertId: alertId }, include: { fraudCase: true } });
   if (existing) return existing.fraudCase;
   const caseRecord = await db.$transaction(async (tx: any) => {
@@ -35,10 +37,10 @@ export const createCaseFromAlert = async (alertId: string, actorId?: string) => 
 
 export const transitionFraudAlert = async (alertId: string, status: string, actorId: string, comment?: string) => {
   const allowed = ["ACKNOWLEDGED", "INVESTIGATING", "RESOLVED", "ESCALATED", "FALSE_POSITIVE"];
-  if (!allowed.includes(status)) throw new Error("Unsupported fraud alert status");
+  if (!allowed.includes(status)) throw new AppError("Unsupported fraud alert status", 400, ErrorCode.VALIDATION_ERROR);
   return db.$transaction(async (tx: any) => {
     const current = await tx.fraudAlert.findUnique({ where: { id: alertId } });
-    if (!current) throw new Error("Fraud alert not found");
+    if (!current) throw new AppError("Fraud alert not found", 404, ErrorCode.RESOURCE_NOT_FOUND);
     const updated = await tx.fraudAlert.update({ where: { id: alertId }, data: { status, ...(status === "ACKNOWLEDGED" ? { acknowledgedAt: new Date() } : {}), ...(status === "RESOLVED" || status === "FALSE_POSITIVE" ? { resolvedAt: new Date() } : {}), ...(status === "ESCALATED" ? { escalatedAt: new Date() } : {}) } });
     await tx.fraudAlertAudit.create({ data: { fraudAlertId: alertId, actorId, action: "STATUS_CHANGED", fromStatus: current.status, toStatus: status, comment } });
     return updated;
@@ -46,7 +48,8 @@ export const transitionFraudAlert = async (alertId: string, status: string, acto
 };
 
 export const addFraudCaseNote = async (caseId: string, authorId: string, body: string, isInternal = true) => {
-  if (!body.trim()) throw new Error("Note body is required");
+  if (!(await db.fraudCase.count({ where: { id: caseId } }))) throw new AppError("Fraud case not found", 404, ErrorCode.RESOURCE_NOT_FOUND);
+  if (!body.trim()) throw new AppError("Note body is required", 400, ErrorCode.VALIDATION_ERROR);
   return db.$transaction(async (tx: any) => {
     const note = await tx.fraudCaseNote.create({ data: { fraudCaseId: caseId, authorId, body: body.trim(), isInternal } });
     await tx.fraudCaseAudit.create({ data: { fraudCaseId: caseId, actorId: authorId, action: "NOTE_ADDED", comment: isInternal ? "Internal case note added." : "Customer-visible case note added.", metadata: { noteId: note.id, isInternal } } });
@@ -57,7 +60,11 @@ export const addFraudCaseNote = async (caseId: string, authorId: string, body: s
 export const assignFraudCase = async (caseId: string, assignedToId: string, assignedById: string, reason?: string) =>
   db.$transaction(async (tx: any) => {
     const record = await tx.fraudCase.findUnique({ where: { id: caseId } });
-    if (!record) throw new Error("Fraud case not found");
+    if (!record) throw new AppError("Fraud case not found", 404, ErrorCode.RESOURCE_NOT_FOUND);
+    const assignee = await tx.user.findUnique({ where: { id: assignedToId }, select: { role: true, status: true } });
+    if (!assignee || assignee.status !== "ACTIVE" || assignee.role !== "RISK_ANALYST") {
+      throw new AppError("A case can be assigned only to an active risk analyst or admin", 400, ErrorCode.VALIDATION_ERROR);
+    }
     await tx.fraudCaseAssignment.updateMany({ where: { fraudCaseId: caseId, unassignedAt: null }, data: { unassignedAt: new Date() } });
     const assignment = await tx.fraudCaseAssignment.create({ data: { fraudCaseId: caseId, assignedToId, assignedById, reason } });
     await tx.fraudCase.update({ where: { id: caseId }, data: { assignedAnalystId: assignedToId } });
@@ -67,10 +74,10 @@ export const assignFraudCase = async (caseId: string, assignedToId: string, assi
 
 export const transitionFraudCase = async (caseId: string, status: string, actorId: string, comment?: string, resolution?: string) => {
   const statuses = ["ACKNOWLEDGED","INVESTIGATING","PENDING_INFORMATION","ESCALATED","RESOLVED","CLOSED"];
-  if (!statuses.includes(status)) throw new Error("Unsupported fraud case status");
+  if (!statuses.includes(status)) throw new AppError("Unsupported fraud case status", 400, ErrorCode.VALIDATION_ERROR);
   return db.$transaction(async (tx: any) => {
     const current = await tx.fraudCase.findUnique({ where: { id: caseId } });
-    if (!current) throw new Error("Fraud case not found");
+    if (!current) throw new AppError("Fraud case not found", 404, ErrorCode.RESOURCE_NOT_FOUND);
     const updated = await tx.fraudCase.update({ where: { id: caseId }, data: { status, ...(status === "RESOLVED" || status === "CLOSED" ? { closedAt: new Date() } : {}), ...(resolution ? { resolution } : {}), ...(comment ? { resolutionSummary: comment } : {}) } });
     await tx.fraudCaseAudit.create({ data: { fraudCaseId: caseId, actorId, action: "STATUS_CHANGED", fromStatus: current.status, toStatus: status, comment } });
     return updated;
@@ -84,11 +91,12 @@ export const addFraudCaseEvidence = async (input: {
   caseId: string; uploadedById: string; evidenceType: "DOCUMENT" | "IMAGE" | "TRANSACTION_REFERENCE" | "SYSTEM_LOG" | "EXTERNAL_REFERENCE" | "OTHER";
   storageRef: string; fileName?: string; mimeType?: string; checksum?: string; description?: string;
 }) => {
-  if (!input.storageRef.trim() || input.storageRef.includes("..")) throw new Error("A valid private-storage reference is required");
+  if (!input.storageRef.trim() || input.storageRef.includes("..")) throw new AppError("A valid private-storage reference is required", 400, ErrorCode.VALIDATION_ERROR);
   const caseRecord = await db.fraudCase.findUnique({ where: { id: input.caseId }, select: { id: true } });
-  if (!caseRecord) throw new Error("Fraud case not found");
+  if (!caseRecord) throw new AppError("Fraud case not found", 404, ErrorCode.RESOURCE_NOT_FOUND);
   return db.$transaction(async (tx: any) => {
-    const evidence = await tx.fraudCaseEvidence.create({ data: input });
+    const { caseId, ...fields } = input;
+    const evidence = await tx.fraudCaseEvidence.create({ data: { ...fields, fraudCaseId: caseId } });
     await tx.fraudCaseAudit.create({ data: { fraudCaseId: input.caseId, actorId: input.uploadedById, action: "EVIDENCE_ADDED", metadata: { evidenceId: evidence.id, evidenceType: input.evidenceType } } });
     return evidence;
   });

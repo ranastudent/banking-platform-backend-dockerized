@@ -5,8 +5,15 @@ import {
   getAdminCurrencyReserveByCurrency,
   getAdminCurrencyReserves,
 } from "../services/currency-reserve.service";
-import { adjustCurrencyReserveSchema } from "../schemas/currency-reserve.schema";
-import { adjustAdminCurrencyReserve } from "../services/currency-reserve.service";
+import {
+  adjustCurrencyReserveSchema,
+  reserveAdjustmentDecisionSchema,
+} from "../schemas/currency-reserve.schema";
+import {
+  decideReserveAdjustment,
+  listReserveAdjustments,
+  requestReserveAdjustment,
+} from "../services/currency-reserve.service";
 
 export const getCurrencyReserves = async (
   req: Request,
@@ -137,19 +144,66 @@ export const adjustCurrencyReserve = async (
     );
   }
 
-  const updatedReserve = await adjustAdminCurrencyReserve(
+  const result = await requestReserveAdjustment(
     currencyCode,
     parsed.data,
     req.user.id,
     req.ip,
     req.get("user-agent"),
+    res.locals.idempotencyRecordId,
   );
 
-  res.status(200).json({
+  res.status(202).json({
     success: true,
-    data: {
-      reserve: updatedReserve,
-    },
+    data: result,
     requestId: req.requestId,
   });
+};
+
+export const getReserveAdjustments = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  const page = typeof req.query.page === "string" ? Number(req.query.page) : 1;
+  const limit = typeof req.query.limit === "string" ? Number(req.query.limit) : 20;
+  if (!Number.isInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+    throw new AppError("Invalid pagination values", 400, ErrorCode.BAD_REQUEST);
+  }
+  const status = req.query.status;
+  if (status !== undefined && status !== "PENDING" && status !== "APPROVED" && status !== "REJECTED") {
+    throw new AppError("Invalid status filter", 400, ErrorCode.BAD_REQUEST);
+  }
+  if (!req.user) throw new AppError("Authentication required", 401, ErrorCode.UNAUTHORIZED);
+  const data = await listReserveAdjustments(req.user.id, page, limit, status);
+  res.status(200).json({ success: true, data, requestId: req.requestId });
+};
+
+export const decideReserveAdjustmentRequest = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  if (!req.user) {
+    throw new AppError("Authentication required", 401, ErrorCode.UNAUTHORIZED);
+  }
+  const id = req.params.adjustmentId;
+  if (typeof id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+    throw new AppError("Adjustment request not found", 404, ErrorCode.RESOURCE_NOT_FOUND);
+  }
+  const parsed = reserveAdjustmentDecisionSchema.safeParse(req.body);
+  if (!parsed.success) {
+    throw new AppError(
+      parsed.error.issues[0]?.message ?? "Invalid decision",
+      400,
+      ErrorCode.VALIDATION_ERROR,
+    );
+  }
+  const data = await decideReserveAdjustment(
+    id,
+    req.user.id,
+    parsed.data.decision,
+    parsed.data.comment,
+    req.ip,
+    req.get("user-agent"),
+  );
+  res.status(200).json({ success: true, data, requestId: req.requestId });
 };

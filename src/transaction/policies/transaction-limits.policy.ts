@@ -7,6 +7,7 @@ import { ErrorCode } from "../../errors/errorCodes";
 /**
  * Validate the configured single-transfer floor and ceiling using Decimal
  * arithmetic so financial values are never compared as binary floats.
+ * The configured limits are BDT values: pass the BDT equivalent of the amount.
  */
 export const assertTransferAmountWithinLimits = (
   amount: Prisma.Decimal,
@@ -28,7 +29,7 @@ export const assertTransferAmountWithinLimits = (
 
   if (amount.lt(minimum)) {
     throw new AppError(
-      `Transfer amount must be at least ${minimum.toString()}`,
+      `Transfer amount must be at least ${minimum.toString()} BDT equivalent`,
       409,
       ErrorCode.TRANSACTION_LIMIT_EXCEEDED,
     );
@@ -36,7 +37,7 @@ export const assertTransferAmountWithinLimits = (
 
   if (amount.gt(maximum)) {
     throw new AppError(
-      `Transfer amount exceeds the maximum single-transfer limit of ${maximum.toString()}`,
+      `Transfer amount exceeds the maximum single-transfer limit of ${maximum.toString()} BDT equivalent`,
       409,
       ErrorCode.TRANSACTION_LIMIT_EXCEEDED,
     );

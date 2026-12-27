@@ -79,6 +79,9 @@ model DepositRequest {
   paidAt                DateTime?                     @map("paid_at")
   settledAt             DateTime?                     @map("settled_at")
   reversedAt            DateTime?                     @map("reversed_at")
+  reviewResolution      String?                       @map("review_resolution")
+  reviewResolvedAt      DateTime?                     @map("review_resolved_at")
+  reviewResolvedById    String?                       @map("review_resolved_by_id") @db.Uuid
   createdAt             DateTime                      @default(now()) @map("created_at")
   updatedAt             DateTime                      @updatedAt @map("updated_at")
   user                  User                          @relation(fields: [userId], references: [id])
@@ -89,6 +92,7 @@ model DepositRequest {
   journalEntries        JournalEntry[]
   settlements           DepositProviderSettlement[]
   reconciliationRecords DepositReconciliationRecord[]
+  actionRequests        DepositActionRequest[]
 
   @@unique([userId, idempotencyKey])
   @@unique([provider, providerReference])
@@ -245,6 +249,7 @@ model User {
   phone                    String?                  @unique
   passwordHash             String                   @map("password_hash")
   role                     UserRole                 @default(CUSTOMER)
+  isSuperAdmin             Boolean                  @default(false) @map("is_super_admin")
   status                   UserStatus               @default(INACTIVE)
   emailVerifiedAt          DateTime?                @map("email_verified_at")
   failedLoginAttempts      Int                      @default(0) @map("failed_login_attempts")
@@ -286,6 +291,21 @@ model User {
   depositRequests                 DepositRequest[]
   performedReconciliationRecords DepositReconciliationRecord[]
   reviewedWithdrawals             Transaction[]               @relation("TransactionWithdrawalReviewer")
+  reserveAdjustmentsRequested ReserveAdjustmentRequest[] @relation("ReserveAdjustmentRequester")
+  reserveAdjustmentsReviewed  ReserveAdjustmentRequest[] @relation("ReserveAdjustmentReviewer")
+  exchangeRateChangesRequested ExchangeRateChangeRequest[] @relation("ExchangeRateChangeRequester")
+  exchangeRateChangesReviewed  ExchangeRateChangeRequest[] @relation("ExchangeRateChangeReviewer")
+
+  riskRecommendations    RiskRecommendation[]   @relation("RiskRecommender")
+  freezeRequestsMade     AccountFreezeRequest[] @relation("FreezeRequester")
+  freezeRequestsDecided  AccountFreezeRequest[] @relation("FreezeDecider")
+
+  depositActionsRequested DepositActionRequest[] @relation("DepositActionRequester")
+  depositActionsReviewed  DepositActionRequest[] @relation("DepositActionReviewer")
+  loginOtps               LoginOtp[]
+
+  changeRequestsMade     AdminChangeRequest[] @relation("ChangeRequester")
+  changeRequestsReviewed AdminChangeRequest[] @relation("ChangeReviewer")
 
   @@index([role])
   @@index([status])
@@ -313,6 +333,7 @@ model Account {
   fraudAlerts             FraudAlert[]
   depositRequests         DepositRequest[]
   beneficiaryRecords      Beneficiary[]
+  freezeRequests          AccountFreezeRequest[]
 
   @@unique([id, userId])
   @@index([userId])
@@ -461,6 +482,8 @@ model Transaction {
   @@index([provider, providerTransactionId])
   @@index([currencyCode, createdAt])
   @@index([idempotencyKey])
+  // The monitoring sweep reads recently changed transactions.
+  @@index([updatedAt], map: "transactions_updated_at_idx")
   @@map("transactions")
 }
 
@@ -516,6 +539,11 @@ model ForeignCurrencyRequest {
   reviewedAt           DateTime?                    @map("reviewed_at")
   reviewNotes          String?                      @map("review_notes")
   expiresAt            DateTime?                    @map("expires_at")
+  sourceCurrency       String?                      @map("source_currency") @db.Char(3)
+  bdtEquivalent        Decimal?                     @map("bdt_equivalent") @db.Decimal(24, 8)
+  customerResponse     String?                      @map("customer_response")
+  usedAt               DateTime?                    @map("used_at")
+  usedTransactionId    String?                      @unique @map("used_transaction_id") @db.Uuid
   createdAt            DateTime                     @default(now()) @map("created_at")
   updatedAt            DateTime                     @updatedAt @map("updated_at")
   approvalRecords      ApprovalRecord[]
@@ -825,12 +853,76 @@ enum ForeignCurrencyRequestStatus {
   NEEDS_MORE_INFORMATION
   EXPIRED
   CANCELLED
+  USED
 }
 
 enum ApprovalDecision {
   APPROVED
   REJECTED
   NEEDS_MORE_INFORMATION
+}
+
+enum ReserveAdjustmentDirection {
+  INCREASE
+  DECREASE
+}
+
+enum ReserveAdjustmentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model ReserveAdjustmentRequest {
+  id            String                     @id @default(uuid()) @db.Uuid
+  currencyCode  String                     @map("currency_code") @db.Char(3)
+  amount        Decimal                    @db.Decimal(24, 8)
+  direction     ReserveAdjustmentDirection
+  reason        String
+  status        ReserveAdjustmentStatus    @default(PENDING)
+  requestedById String                     @map("requested_by_id") @db.Uuid
+  reviewedById  String?                    @map("reviewed_by_id") @db.Uuid
+  reviewComment String?                    @map("review_comment")
+  reviewedAt    DateTime?                  @map("reviewed_at")
+  createdAt     DateTime                   @default(now()) @map("created_at")
+  requestedBy   User                       @relation("ReserveAdjustmentRequester", fields: [requestedById], references: [id], onDelete: Cascade)
+  reviewedBy    User?                      @relation("ReserveAdjustmentReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@map("reserve_adjustment_requests")
+}
+
+enum ExchangeRateChangeStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model ExchangeRateChangeRequest {
+  id             String                   @id @default(uuid()) @db.Uuid
+  baseCurrency   String                   @map("base_currency") @db.Char(3)
+  quoteCurrency  String                   @map("quote_currency") @db.Char(3)
+  rate           Decimal                  @db.Decimal(24, 10)
+  buyRate        Decimal?                 @map("buy_rate") @db.Decimal(24, 10)
+  sellRate       Decimal?                 @map("sell_rate") @db.Decimal(24, 10)
+  spread         Decimal?                 @db.Decimal(24, 10)
+  source         String?
+  effectiveFrom  DateTime?                @map("effective_from")
+  effectiveTo    DateTime?                @map("effective_to")
+  rateStatus     ExchangeRateStatus       @default(ACTIVE) @map("rate_status")
+  status         ExchangeRateChangeStatus @default(PENDING)
+  requestedById  String                   @map("requested_by_id") @db.Uuid
+  reviewedById   String?                  @map("reviewed_by_id") @db.Uuid
+  reviewComment  String?                  @map("review_comment")
+  reviewedAt     DateTime?                @map("reviewed_at")
+  exchangeRateId String?                  @map("exchange_rate_id") @db.Uuid
+  createdAt      DateTime                 @default(now()) @map("created_at")
+  requestedBy    User                     @relation("ExchangeRateChangeRequester", fields: [requestedById], references: [id], onDelete: Cascade)
+  reviewedBy     User?                    @relation("ExchangeRateChangeReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([baseCurrency, quoteCurrency, status])
+  @@map("exchange_rate_change_requests")
 }
 
 enum ReserveMovementType {
@@ -979,6 +1071,7 @@ model RiskAnalysis {
   // Relations
   transaction Transaction  @relation(fields: [transactionId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   reviews     RiskReview[]
+  recommendations RiskRecommendation[]
 
   decisionExplanations TransactionDecisionExplanation[]
 
@@ -1319,6 +1412,7 @@ model FraudCase {
   evidenceItems   FraudCaseEvidence[]
   assignments     FraudCaseAssignment[]
   auditHistory    FraudCaseAudit[]
+  freezeRequests  AccountFreezeRequest[]
 
   @@index([status, priority, createdAt])
   // Supports the recent-case listing ordered by createdAt DESC.
@@ -1326,6 +1420,58 @@ model FraudCase {
   @@index([assignedAnalystId, status])
   @@index([createdById, createdAt])
   @@map("fraud_cases")
+}
+
+/// An analyst's advice on a held transfer. An admin makes the decision.
+model RiskRecommendation {
+  id             String             @id @default(uuid()) @db.Uuid
+  riskAnalysisId String             @map("risk_analysis_id") @db.Uuid
+  analystId      String             @map("analyst_id") @db.Uuid
+  recommendation RiskReviewDecision
+  comment        String
+  createdAt      DateTime           @default(now()) @map("created_at")
+
+  riskAnalysis RiskAnalysis @relation(fields: [riskAnalysisId], references: [id], onDelete: Cascade)
+  analyst      User         @relation("RiskRecommender", fields: [analystId], references: [id], onDelete: Restrict)
+
+  @@index([riskAnalysisId, createdAt])
+  @@map("risk_recommendations")
+}
+
+enum AccountFreezeAction {
+  FREEZE
+  UNFREEZE
+}
+
+enum AccountFreezeStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+/// A request by staff to freeze or release an account; another admin decides it.
+model AccountFreezeRequest {
+  id            String              @id @default(uuid()) @db.Uuid
+  accountId     String              @map("account_id") @db.Uuid
+  action        AccountFreezeAction
+  status        AccountFreezeStatus @default(PENDING)
+  reason        String
+  fraudCaseId   String?             @map("fraud_case_id") @db.Uuid
+  requestedById String              @map("requested_by_id") @db.Uuid
+  decidedById   String?             @map("decided_by_id") @db.Uuid
+  decisionNote  String?             @map("decision_note")
+  createdAt     DateTime            @default(now()) @map("created_at")
+  decidedAt     DateTime?           @map("decided_at")
+
+  account     Account    @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  fraudCase   FraudCase? @relation(fields: [fraudCaseId], references: [id], onDelete: SetNull)
+  requestedBy User       @relation("FreezeRequester", fields: [requestedById], references: [id], onDelete: Restrict)
+  decidedBy   User?      @relation("FreezeDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([accountId, createdAt])
+  @@map("account_freeze_requests")
 }
 
 model FraudCaseAlert {
@@ -1676,4 +1822,99 @@ model PasswordResetOtp {
   @@index([userId, consumedAt, createdAt])
   @@index([expiresAt])
   @@map("password_reset_otps")
+}
+
+enum DepositActionType {
+  REVERSE
+  REVIEW_CREDIT
+  REVIEW_REJECT
+}
+
+enum DepositActionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+/// A reversal or review decision asked for by one admin and decided by another.
+/// The database also allows only one PENDING request per deposit (see migration).
+model DepositActionRequest {
+  id               String              @id @default(uuid()) @db.Uuid
+  depositRequestId String              @map("deposit_request_id") @db.Uuid
+  action           DepositActionType
+  reason           String
+  status           DepositActionStatus @default(PENDING)
+  requestedById    String              @map("requested_by_id") @db.Uuid
+  reviewedById     String?             @map("reviewed_by_id") @db.Uuid
+  reviewComment    String?             @map("review_comment")
+  reviewedAt       DateTime?           @map("reviewed_at")
+  createdAt        DateTime            @default(now()) @map("created_at")
+  depositRequest   DepositRequest      @relation(fields: [depositRequestId], references: [id], onDelete: Cascade)
+  requestedBy      User                @relation("DepositActionRequester", fields: [requestedById], references: [id], onDelete: Cascade)
+  reviewedBy       User?               @relation("DepositActionReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([depositRequestId, createdAt])
+  @@index([status, createdAt])
+  @@map("deposit_action_requests")
+}
+
+/// Second step of a staff sign-in: the emailed code.
+model LoginOtp {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  otpHash    String    @map("otp_hash")
+  attempts   Int       @default(0)
+  expiresAt  DateTime  @map("expires_at")
+  consumedAt DateTime? @map("consumed_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("login_otps")
+}
+
+enum AdminChangeType {
+  CURRENCY_DISABLE
+  FRAUD_MODEL
+  TREASURY_FX
+}
+
+enum AdminChangeStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+/// A sensitive change that one admin asks for and a second admin approves.
+model AdminChangeRequest {
+  id              String            @id @default(uuid()) @db.Uuid
+  type            AdminChangeType
+  targetKey       String            @map("target_key")
+  summary         String
+  payload         Json
+  status          AdminChangeStatus @default(PENDING)
+  requestedById   String            @map("requested_by_id") @db.Uuid
+  reviewedById    String?           @map("reviewed_by_id") @db.Uuid
+  reviewerComment String?           @map("reviewer_comment")
+  createdAt       DateTime          @default(now()) @map("created_at")
+  reviewedAt      DateTime?         @map("reviewed_at")
+
+  requestedBy User  @relation("ChangeRequester", fields: [requestedById], references: [id], onDelete: Cascade)
+  reviewedBy  User? @relation("ChangeReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@map("admin_change_requests")
+}
+
+/// A shadow score that could not be obtained.
+model FraudInferenceFailure {
+  id              String   @id @default(uuid()) @db.Uuid
+  transactionId   String?  @map("transaction_id") @db.Uuid
+  modelRegistryId String   @map("model_registry_id") @db.Uuid
+  reason          String
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@index([modelRegistryId, createdAt])
+  @@map("fraud_inference_failures")
 }

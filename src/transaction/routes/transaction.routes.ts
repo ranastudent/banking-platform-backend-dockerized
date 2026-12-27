@@ -28,7 +28,14 @@ import {
   transactionHistoryQuerySchema,
 } from "../validation/transaction-history-query";
 
+import { getTransferLimitSummary } from "../services/limit-summary.service";
+
 const router = Router();
+
+// Transfer limits, expressed in ?currency= (default BDT). Keep before "/:id".
+router.get("/limits", authenticate, authorize("CUSTOMER"), async (req, res) => {
+  res.json({ success: true, data: await getTransferLimitSummary(req.query.currency) });
+});
 
 // ============================================================
 // TRANSACTION HISTORY

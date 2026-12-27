@@ -2,6 +2,7 @@ import "../setup";
 import request from "supertest";
 import { afterEach, describe, expect, it } from "vitest";
 import jwt from "jsonwebtoken";
+import { randomUUID } from "node:crypto";
 
 import app from "../../app";
 import { prisma } from "../../config/prisma";
@@ -120,6 +121,23 @@ const createRefreshToken = (user: { id: string }) => {
   );
 };
 
+/** An ordinary admin's request can only be approved by a super admin. */
+const createSuperAdmin = async () => {
+  const user = await createTestUser("ADMIN");
+  return prisma.user.update({ where: { id: user.id }, data: { isSuperAdmin: true } });
+};
+
+/** A super admin approves the pending request (maker-checker). */
+const approve = async (pending: request.Response) => {
+  expect(pending.status).toBe(202);
+  const checker = await createSuperAdmin();
+  const response = await request(app)
+    .post(`/api/v1/admin/currency-reserves/adjustments/${pending.body.data.adjustmentRequest.id}/decision`)
+    .set("Authorization", `Bearer ${createAccessToken(checker)}`)
+    .send({ decision: "APPROVED" });
+  return { response, checker };
+};
+
 afterEach(async () => {
   const reserveIdsToDelete = [...createdReserveIds];
   const currencyCodesToDelete = [...createdCurrencyCodes];
@@ -184,16 +202,19 @@ describe("ADMIN Currency Reserve Adjustment Authorization", () => {
 
     const token = createAccessToken(admin);
 
-    const response = await request(app)
+    const pending = await request(app)
       .post(
         `/api/v1/admin/currency-reserves/${currency.code}/adjust`,
       )
       .set("Authorization", `Bearer ${token}`)
+      .set("Idempotency-Key", randomUUID())
       .send({
         amount: "500",
         direction: "INCREASE",
         reason: "Test reserve funding",
       });
+
+    const { response } = await approve(pending);
 
     expect(response.status).toBe(200);
     expect(response.body.success).toBe(true);
@@ -217,16 +238,19 @@ describe("ADMIN Currency Reserve Adjustment Authorization", () => {
 
     const token = createAccessToken(admin);
 
-    const response = await request(app)
+    const pending = await request(app)
       .post(
         `/api/v1/admin/currency-reserves/${currency.code}/adjust`,
       )
       .set("Authorization", `Bearer ${token}`)
+      .set("Idempotency-Key", randomUUID())
       .send({
         amount: "500",
         direction: "DECREASE",
         reason: "Test reserve correction",
       });
+
+    const { response } = await approve(pending);
 
     expect(response.status).toBe(200);
     expect(response.body.success).toBe(true);
@@ -255,6 +279,7 @@ describe("ADMIN Currency Reserve Adjustment Authorization", () => {
         `/api/v1/admin/currency-reserves/${currency.code}/adjust`,
       )
       .set("Authorization", `Bearer ${token}`)
+      .set("Idempotency-Key", randomUUID())
       .send({
         amount: "500",
         direction: "INCREASE",
@@ -277,6 +302,7 @@ describe("ADMIN Currency Reserve Adjustment Authorization", () => {
         `/api/v1/admin/currency-reserves/${currency.code}/adjust`,
       )
       .set("Authorization", `Bearer ${token}`)
+      .set("Idempotency-Key", randomUUID())
       .send({
         amount: "500",
         direction: "INCREASE",
@@ -299,6 +325,7 @@ describe("ADMIN Currency Reserve Adjustment Authorization", () => {
         `/api/v1/admin/currency-reserves/${currency.code}/adjust`,
       )
       .set("Authorization", `Bearer ${token}`)
+      .set("Idempotency-Key", randomUUID())
       .send({
         amount: "500",
         direction: "INCREASE",
@@ -339,6 +366,7 @@ describe("ADMIN Currency Reserve Adjustment Authorization", () => {
         `/api/v1/admin/currency-reserves/${currency.code}/adjust`,
       )
       .set("Authorization", `Bearer ${refreshToken}`)
+      .set("Idempotency-Key", randomUUID())
       .send({
         amount: "500",
         direction: "INCREASE",
@@ -361,6 +389,7 @@ describe("ADMIN Currency Reserve Adjustment Authorization", () => {
         `/api/v1/admin/currency-reserves/${currency.code}/adjust`,
       )
       .set("Authorization", `Bearer ${token}`)
+      .set("Idempotency-Key", randomUUID())
       .send({
         direction: "INCREASE",
         reason: "Missing amount test",
@@ -382,6 +411,7 @@ describe("ADMIN Currency Reserve Adjustment Authorization", () => {
         `/api/v1/admin/currency-reserves/${currency.code}/adjust`,
       )
       .set("Authorization", `Bearer ${token}`)
+      .set("Idempotency-Key", randomUUID())
       .send({
         amount: "0",
         direction: "INCREASE",
@@ -404,6 +434,7 @@ describe("ADMIN Currency Reserve Adjustment Authorization", () => {
         `/api/v1/admin/currency-reserves/${currency.code}/adjust`,
       )
       .set("Authorization", `Bearer ${token}`)
+      .set("Idempotency-Key", randomUUID())
       .send({
         amount: "-100",
         direction: "INCREASE",
@@ -426,6 +457,7 @@ describe("ADMIN Currency Reserve Adjustment Authorization", () => {
         `/api/v1/admin/currency-reserves/${currency.code}/adjust`,
       )
       .set("Authorization", `Bearer ${token}`)
+      .set("Idempotency-Key", randomUUID())
       .send({
         amount: "500",
         direction: "INVALID",
@@ -448,6 +480,7 @@ describe("ADMIN Currency Reserve Adjustment Authorization", () => {
         `/api/v1/admin/currency-reserves/${currency.code}/adjust`,
       )
       .set("Authorization", `Bearer ${token}`)
+      .set("Idempotency-Key", randomUUID())
       .send({
         amount: "500",
         direction: "INCREASE",
@@ -469,6 +502,7 @@ describe("ADMIN Currency Reserve Adjustment Authorization", () => {
         "/api/v1/admin/currency-reserves/USDT/adjust",
       )
       .set("Authorization", `Bearer ${token}`)
+      .set("Idempotency-Key", randomUUID())
       .send({
         amount: "500",
         direction: "INCREASE",
@@ -490,6 +524,7 @@ describe("ADMIN Currency Reserve Adjustment Authorization", () => {
         "/api/v1/admin/currency-reserves/ZZZ/adjust",
       )
       .set("Authorization", `Bearer ${token}`)
+      .set("Idempotency-Key", randomUUID())
       .send({
         amount: "500",
         direction: "INCREASE",
@@ -518,6 +553,7 @@ describe("ADMIN Currency Reserve Adjustment Authorization", () => {
         `/api/v1/admin/currency-reserves/${currency.code}/adjust`,
       )
       .set("Authorization", `Bearer ${token}`)
+      .set("Idempotency-Key", randomUUID())
       .send({
         amount: "1001",
         direction: "DECREASE",
@@ -552,6 +588,7 @@ describe("ADMIN Currency Reserve Adjustment Authorization", () => {
         `/api/v1/admin/currency-reserves/${currency.code}/adjust`,
       )
       .set("Authorization", `Bearer ${token}`)
+      .set("Idempotency-Key", randomUUID())
       .send({
         amount: "8001",
         direction: "DECREASE",
@@ -580,16 +617,19 @@ describe("ADMIN Currency Reserve Adjustment Authorization", () => {
 
     const token = createAccessToken(admin);
 
-    const response = await request(app)
+    const pending = await request(app)
       .post(
         `/api/v1/admin/currency-reserves/${currency.code}/adjust`,
       )
       .set("Authorization", `Bearer ${token}`)
+      .set("Idempotency-Key", randomUUID())
       .send({
         amount: "500",
         direction: "INCREASE",
         reason: "Movement creation test",
       });
+
+    const { response } = await approve(pending);
 
     expect(response.status).toBe(200);
 
@@ -621,16 +661,19 @@ describe("ADMIN Currency Reserve Adjustment Authorization", () => {
 
     const token = createAccessToken(admin);
 
-    const response = await request(app)
+    const pending = await request(app)
       .post(
         `/api/v1/admin/currency-reserves/${currency.code}/adjust`,
       )
       .set("Authorization", `Bearer ${token}`)
+      .set("Idempotency-Key", randomUUID())
       .send({
         amount: "500",
         direction: "INCREASE",
         reason: "Audit log creation test",
       });
+
+    const { response, checker } = await approve(pending);
 
     expect(response.status).toBe(200);
 
@@ -639,7 +682,7 @@ describe("ADMIN Currency Reserve Adjustment Authorization", () => {
         action: "CURRENCY_RESERVE_ADJUSTED",
         entityType: "CURRENCY_RESERVE",
         entityId: reserve.id,
-        userId: admin.id,
+        userId: checker.id,
       },
       orderBy: {
         createdAt: "desc",
@@ -649,6 +692,8 @@ describe("ADMIN Currency Reserve Adjustment Authorization", () => {
     expect(auditLog).not.toBeNull();
 
     expect(auditLog?.metadata).toEqual({
+      adjustmentRequestId: pending.body.data.adjustmentRequest.id,
+      requestedById: admin.id,
       currencyCode: currency.code,
       amount: "500",
       direction: "INCREASE",
@@ -665,16 +710,19 @@ describe("ADMIN Currency Reserve Adjustment Authorization", () => {
 
     const token = createAccessToken(admin);
 
-    const response = await request(app)
+    const pending = await request(app)
       .post(
         `/api/v1/admin/currency-reserves/${currency.code}/adjust`,
       )
       .set("Authorization", `Bearer ${token}`)
+      .set("Idempotency-Key", randomUUID())
       .send({
         amount: "500",
         direction: "INCREASE",
         reason: "Request ID test",
       });
+
+    const { response } = await approve(pending);
 
     expect(response.status).toBe(200);
     expect(response.body.requestId).toBeDefined();

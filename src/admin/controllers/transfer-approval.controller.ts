@@ -10,7 +10,7 @@ export const getDailyLimitTransferApprovalQueue = async (req: Request, res: Resp
   if (!Number.isInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 || limit > 100) {
     throw new AppError("Invalid pagination values", 400, ErrorCode.BAD_REQUEST);
   }
-  const data = await listDailyLimitTransferApprovals(page, limit);
+  const data = await listDailyLimitTransferApprovals(page, limit, req.user?.id);
   res.status(200).json({ success: true, data, requestId: req.requestId });
 };
 

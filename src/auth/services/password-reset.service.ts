@@ -223,6 +223,8 @@ export const resetPassword = async (
       where: { userId: resetRecord.userId, revokedAt: null },
       data: { revokedAt: now },
     });
+    // A sign-in code sent for the old password must not work any more.
+    await tx.loginOtp.updateMany({ where: { userId: resetRecord.userId, consumedAt: null }, data: { consumedAt: now } });
 
     await writeAuditLog(
       {

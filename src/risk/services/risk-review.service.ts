@@ -1,3 +1,6 @@
+import { findParty } from "../../admin/services/approval-authority";
+import { assertMayDecideReview, mayDecideTier, reviewTierFor } from "./review-authority";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../../config/prisma";
 import { writeAuditLog } from "../../audit/audit.service";
 import { AppError } from "../../errors/AppError";
@@ -8,15 +11,21 @@ import type { RiskReviewDecisionInput } from "../schemas/risk-review.schema";
 import { recordRiskReview } from "../../observability/metrics";
 import { createDecisionExplanationWithClient } from "../../monitoring/services/decision-explanation.service";
 
-export const listPendingRiskReviews = async (page: number, limit: number) => {
-  const where = {
-    reviewStatus: "PENDING" as const,
-    transaction: { is: { status: "ON_HOLD" as const } },
-  };
-  const [items, total] = await prisma.$transaction([
+const USER_SELECT = { id: true, name: true, email: true } as const;
+
+export const listRiskReviews = async (
+  page: number,
+  limit: number,
+  status: "PENDING" | "DECIDED",
+  viewerId: string,
+) => {
+  const where: Prisma.RiskAnalysisWhereInput = status === "PENDING"
+    ? { reviewStatus: "PENDING", transaction: { is: { status: "ON_HOLD" } } }
+    : { reviews: { some: {} } };
+  const [rows, total] = await prisma.$transaction([
     prisma.riskAnalysis.findMany({
       where,
-      orderBy: { analyzedAt: "asc" },
+      orderBy: status === "PENDING" ? { analyzedAt: "asc" } : { updatedAt: "desc" },
       skip: (page - 1) * limit,
       take: limit,
       select: {
@@ -26,16 +35,64 @@ export const listPendingRiskReviews = async (page: number, limit: number) => {
           select: {
             id: true, reference: true, type: true, status: true, amount: true, currencyCode: true,
             provider: true, metadata: true, createdAt: true,
-            sourceAccount: { select: { id: true, accountNumber: true, userId: true } },
-            destinationAccount: { select: { id: true, accountNumber: true } },
+            sourceAccount: { select: { id: true, accountNumber: true, userId: true, status: true, user: { select: USER_SELECT } } },
+            destinationAccount: { select: { id: true, accountNumber: true, user: { select: USER_SELECT } } },
           },
+        },
+        recommendations: {
+          orderBy: { createdAt: "desc" },
+          select: { id: true, recommendation: true, comment: true, createdAt: true, analyst: { select: USER_SELECT } },
+        },
+        reviews: {
+          orderBy: { createdAt: "desc" },
+          select: { id: true, decision: true, comment: true, createdAt: true, reviewer: { select: { ...USER_SELECT, role: true } } },
         },
       },
     }),
     prisma.riskAnalysis.count({ where }),
   ]);
+  const viewer = await findParty(prisma, viewerId);
+  const items = await Promise.all(rows.map(async (row) => {
+    const { tier, amountBdt } = await reviewTierFor(prisma, row.transaction);
+    const pending = row.reviewStatus === "PENDING";
+    return {
+      ...row,
+      requiredRole: tier,
+      amountBdt: amountBdt?.toFixed(2) ?? null,
+      viewerCanDecide: pending && mayDecideTier(viewer, tier),
+      viewerCanRecommend: pending && viewer.role === "RISK_ANALYST",
+    };
+  }));
   return { items, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
 };
+
+export const recommendRiskReview = async (
+  riskAnalysisId: string,
+  input: { recommendation: "APPROVED" | "REJECTED"; comment: string },
+  analystId: string,
+  requestId?: string,
+) => prisma.$transaction(async (tx) => {
+  const risk = await tx.riskAnalysis.findUnique({
+    where: { id: riskAnalysisId },
+    select: { reviewStatus: true, transactionId: true, transaction: { select: { status: true, reference: true } } },
+  });
+  if (!risk) throw new AppError("Risk assessment not found", 404, ErrorCode.RESOURCE_NOT_FOUND);
+  if (risk.reviewStatus !== "PENDING" || risk.transaction.status !== "ON_HOLD") {
+    throw new AppError("This risk assessment is no longer pending review", 409, ErrorCode.CONFLICT);
+  }
+  const created = await tx.riskRecommendation.create({
+    data: { riskAnalysisId, analystId, recommendation: input.recommendation, comment: input.comment },
+  });
+  await writeAuditLog({
+    userId: analystId,
+    action: input.recommendation === "APPROVED" ? "RISK_RELEASE_RECOMMENDED" : "RISK_REJECTION_RECOMMENDED",
+    resource: "TRANSACTION", resourceId: risk.transactionId,
+    description: `Analyst recommendation on held transfer ${risk.transaction.reference}.`,
+    requestId,
+    metadata: { riskAnalysisId, comment: input.comment },
+  }, tx);
+  return created;
+});
 
 export const getRiskReviewById = async (riskAnalysisId: string) => {
   const item = await prisma.riskAnalysis.findUnique({
@@ -53,6 +110,7 @@ export const getRiskReviewById = async (riskAnalysisId: string) => {
           fraudAlerts: { orderBy: { createdAt: "desc" }, take: 20 },
         },
       },
+      recommendations: { orderBy: { createdAt: "desc" }, include: { analyst: { select: USER_SELECT } } },
       reviews: { orderBy: { createdAt: "desc" }, include: { reviewer: { select: { id: true, name: true, email: true, role: true } } } },
       decisionExplanations: { orderBy: { decisionVersion: "desc" }, select: { publicReference: true, decision: true, securityStatus: true, decisionVersion: true, createdAt: true } },
     },
@@ -123,6 +181,7 @@ export const decideRiskReview = async (
   if (risk.reviewStatus !== "PENDING" || risk.transaction.status !== "ON_HOLD") {
     throw new AppError("This risk assessment is no longer pending review", 409, ErrorCode.CONFLICT);
   }
+  await assertMayDecideReview(prisma, adminUserId, risk.transaction);
   const sourceAccount = risk.transaction.sourceAccount;
   const destinationAccount = risk.transaction.destinationAccount;
 

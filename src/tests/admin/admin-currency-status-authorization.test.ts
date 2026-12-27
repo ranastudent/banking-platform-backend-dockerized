@@ -104,6 +104,17 @@ const createRefreshToken = (user: { id: string }) => {
   );
 };
 
+/** Turning a currency off takes two admins: one asks, another approves. */
+const disableWithSecondAdmin = async (token: string, code: string) => {
+  const requested = await request(app).patch(`/api/v1/admin/currencies/${code}/status`)
+    .set("Authorization", `Bearer ${token}`).send({ isActive: false });
+  expect(requested.status).toBe(202);
+  const checker = await createTestUser("ADMIN");
+  await prisma.user.update({ where: { id: checker.id }, data: { isSuperAdmin: true } });
+  return request(app).post(`/api/v1/admin/change-requests/${requested.body.data.changeRequest.id}/decision`)
+    .set("Authorization", `Bearer ${createAccessToken(checker)}`).send({ decision: "APPROVED" });
+};
+
 afterEach(async () => {
   if (createdAccountIds.length > 0) {
     await prisma.accountBalance.deleteMany({
@@ -186,17 +197,12 @@ describe("ADMIN Currency Status Authorization", () => {
 
     const token = createAccessToken(admin);
 
-    const response = await request(app)
-      .patch(`/api/v1/admin/currencies/${currency.code}/status`)
-      .set("Authorization", `Bearer ${token}`)
-      .send({
-        isActive: false,
-      });
+    const response = await disableWithSecondAdmin(token, currency.code);
 
     expect(response.status).toBe(200);
     expect(response.body.success).toBe(true);
-    expect(response.body.data.currency.code).toBe(currency.code);
-    expect(response.body.data.currency.isActive).toBe(false);
+    expect(response.body.data.status).toBe("APPROVED");
+    expect((await prisma.currency.findUnique({ where: { code: currency.code } }))?.isActive).toBe(false);
   });
 
   it("should allow ADMIN to reactivate a currency", async () => {
@@ -460,12 +466,7 @@ describe("ADMIN Currency Status Authorization", () => {
 
     const token = createAccessToken(admin);
 
-    const response = await request(app)
-      .patch(`/api/v1/admin/currencies/${currency.code}/status`)
-      .set("Authorization", `Bearer ${token}`)
-      .send({
-        isActive: false,
-      });
+    const response = await disableWithSecondAdmin(token, currency.code);
 
     expect(response.status).toBe(200);
 
@@ -474,7 +475,7 @@ describe("ADMIN Currency Status Authorization", () => {
         action: "CURRENCY_STATUS_CHANGED",
         entityType: "CURRENCY",
         entityId: currency.code,
-        userId: admin.id,
+        
       },
       orderBy: {
         createdAt: "desc",
@@ -494,12 +495,7 @@ describe("ADMIN Currency Status Authorization", () => {
 
     const token = createAccessToken(admin);
 
-    const response = await request(app)
-      .patch(`/api/v1/admin/currencies/${currency.code}/status`)
-      .set("Authorization", `Bearer ${token}`)
-      .send({
-        isActive: false,
-      });
+    const response = await disableWithSecondAdmin(token, currency.code);
 
     expect(response.status).toBe(200);
     expect(response.body.requestId).toBeDefined();

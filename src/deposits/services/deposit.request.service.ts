@@ -6,9 +6,10 @@ import { ErrorCode } from "../../errors/errorCodes";
 import { writeAuditLog } from "../../audit/audit.service";
 import { logger } from "../../observability/logger";
 import type { AuthUser } from "../../types/auth";
-import { depositConfig, getDepositPeriodStart } from "./deposit.config";
+import { depositConfig } from "./deposit.config";
 import { calculateDepositQuote } from "./deposit.fee.service";
 import { validateDepositEligibility } from "./deposit.validation.service";
+import { assertDepositAmountWithinLimits, assertDepositPeriodLimits } from "./deposit.limits.service";
 import { getDepositProviderAdapter } from "../providers/provider.registry";
 import type { CreateDepositInput, DepositQuoteInput, DemoFundingInput } from "../schemas/deposit.schema";
 import { postDepositJournal, postDepositReversalJournal } from "./deposit.accounting.service";
@@ -59,25 +60,7 @@ const enforceDepositLimitsInTransaction = async (
   SELECT 1::int AS lock_acquired
   FROM pg_advisory_xact_lock(hashtext(${`deposit-limit:${userId}`}))
 `;
-  const now = new Date();
-  const startDay = getDepositPeriodStart(now, "day");
-  const startMonth = getDepositPeriodStart(now, "month");
-  const baseWhere: Prisma.DepositRequestWhereInput = {
-    userId,
-    currencyCode,
-    status: { notIn: ["FAILED", "EXPIRED", "CANCELLED", "REVERSED"] },
-    ...(demoOnly ? { kind: "DEMO" } : {}),
-  };
-  const [daily, monthly] = await Promise.all([
-    tx.depositRequest.aggregate({ where: { ...baseWhere, createdAt: { gte: startDay } }, _sum: { amount: true } }),
-    tx.depositRequest.aggregate({ where: { ...baseWhere, createdAt: { gte: startMonth } }, _sum: { amount: true } }),
-  ]);
-  if ((daily._sum.amount ?? new Prisma.Decimal(0)).add(amount).gt(depositConfig.dailyLimit)) {
-    throw new AppError("Daily deposit limit exceeded", 409, ErrorCode.TRANSACTION_LIMIT_EXCEEDED);
-  }
-  if ((monthly._sum.amount ?? new Prisma.Decimal(0)).add(amount).gt(depositConfig.monthlyLimit)) {
-    throw new AppError("Monthly deposit limit exceeded", 409, ErrorCode.TRANSACTION_LIMIT_EXCEEDED);
-  }
+  await assertDepositPeriodLimits(tx, { userId, amount, currencyCode, demoOnly });
 };
 
 export const getDepositQuote = async (user: AuthUser, input: DepositQuoteInput) => {
@@ -99,6 +82,7 @@ export const getDepositQuote = async (user: AuthUser, input: DepositQuoteInput) 
       maximum: depositConfig.maximum.toString(),
       daily: depositConfig.dailyLimit.toString(),
       monthly: depositConfig.monthlyLimit.toString(),
+      currency: "BDT",
     },
   };
 };
@@ -287,6 +271,101 @@ export const createExternalDeposit = async (
   }
 };
 
+/**
+ * Posts a confirmed deposit: balance, ledger, journal, statuses and provider
+ * settlement. The caller must hold the deposit and account row locks and must
+ * have checked that the deposit has not been credited before.
+ */
+export const creditDeposit = async (
+  tx: Prisma.TransactionClient,
+  deposit: Prisma.DepositRequestGetPayload<{ include: { transaction: true } }> & {
+    transaction: NonNullable<Prisma.DepositRequestGetPayload<{ include: { transaction: true } }>["transaction"]>;
+  },
+  source: {
+    providerPaymentId: string;
+    providerReference: string | null;
+    metadata: Prisma.InputJsonObject;
+  },
+) => {
+  const balances = await tx.$queryRaw<Array<{ id: string; available_balance: Prisma.Decimal; locked_balance: Prisma.Decimal }>>`
+    SELECT id, available_balance, locked_balance FROM account_balances
+    WHERE account_id = CAST(${deposit.accountId} AS uuid) AND currency_code = ${deposit.currencyCode}
+    FOR UPDATE
+  `;
+  let balanceBefore = new Prisma.Decimal(0);
+  let balanceAfter = deposit.netAmount;
+  let balanceId: string;
+  if (balances[0]) {
+    balanceId = balances[0].id;
+    balanceBefore = new Prisma.Decimal(balances[0].available_balance);
+    balanceAfter = balanceBefore.add(deposit.netAmount);
+    await tx.accountBalance.update({
+      where: { id: balanceId },
+      data: { availableBalance: { increment: deposit.netAmount } },
+    });
+  } else {
+    const createdBalance = await tx.accountBalance.create({
+      data: { accountId: deposit.accountId, currencyCode: deposit.currencyCode, availableBalance: deposit.netAmount, lockedBalance: 0 },
+    });
+    balanceId = createdBalance.id;
+  }
+
+  await tx.ledgerEntry.create({
+    data: {
+      transactionId: deposit.transaction.id, accountId: deposit.accountId,
+      currencyCode: deposit.currencyCode, entryType: "CREDIT",
+      amount: deposit.netAmount, balanceBefore, balanceAfter,
+    },
+  });
+  await tx.transactionLeg.create({
+    data: {
+      transactionId: deposit.transaction.id, accountId: deposit.accountId,
+      currencyCode: deposit.currencyCode, entryType: "CREDIT", amount: deposit.netAmount,
+    },
+  });
+
+  const settled = await tx.depositRequest.update({
+    where: { id: deposit.id },
+    data: { status: "SETTLED", paidAt: new Date(), settledAt: new Date(), providerReference: source.providerReference ?? deposit.providerReference },
+  });
+  await tx.transaction.update({
+    where: { id: deposit.transaction.id },
+    data: { status: "COMPLETED", providerTransactionId: source.providerPaymentId },
+  });
+  await tx.externalProviderTransaction.upsert({
+    where: { transactionId: deposit.transaction.id },
+    create: {
+      transactionId: deposit.transaction.id, provider: deposit.provider,
+      providerTransactionId: source.providerPaymentId,
+      externalReference: source.providerReference ?? deposit.id,
+      currencyCode: deposit.currencyCode, amount: deposit.amount,
+      status: "SUCCESS",
+      responseMetadata: source.metadata,
+    },
+    update: {
+      providerTransactionId: source.providerPaymentId,
+      status: "SUCCESS",
+      responseMetadata: source.metadata,
+    },
+  });
+  await tx.depositProviderPayment.updateMany({
+    where: { provider: deposit.provider, providerPaymentId: source.providerPaymentId },
+    data: { status: "SUCCESS" },
+  });
+  await postDepositJournal(tx, settled, deposit.transaction);
+  await tx.depositProviderSettlement.upsert({
+    where: { provider_settlementReference: { provider: deposit.provider, settlementReference: source.providerReference ?? source.providerPaymentId } },
+    create: {
+      depositRequestId: deposit.id, provider: deposit.provider,
+      settlementReference: source.providerReference ?? source.providerPaymentId,
+      providerPaymentId: source.providerPaymentId, amount: deposit.amount,
+      currencyCode: deposit.currencyCode, status: "SUCCESS", settledAt: new Date(),
+    },
+    update: { depositRequestId: deposit.id, status: "SUCCESS", settledAt: new Date() },
+  });
+  return { settled, balanceAfter, balanceId };
+};
+
 export const settleVerifiedDeposit = async (payment: VerifiedProviderPayment) => {
   const depositId = payment.merchantReference;
   return prisma.$transaction(async (tx) => {
@@ -417,81 +496,10 @@ export const settleVerifiedDeposit = async (payment: VerifiedProviderPayment) =>
       return { status: "REVIEW_REQUIRED", depositId: deposit.id, credited: false };
     }
 
-    const balances = await tx.$queryRaw<Array<{ id: string; available_balance: Prisma.Decimal; locked_balance: Prisma.Decimal }>>`
-      SELECT id, available_balance, locked_balance FROM account_balances
-      WHERE account_id = CAST(${deposit.accountId} AS uuid) AND currency_code = ${deposit.currencyCode}
-      FOR UPDATE
-    `;
-    let balanceBefore = new Prisma.Decimal(0);
-    let balanceAfter = deposit.netAmount;
-    let balanceId: string;
-    if (balances[0]) {
-      balanceId = balances[0].id;
-      balanceBefore = new Prisma.Decimal(balances[0].available_balance);
-      balanceAfter = balanceBefore.add(deposit.netAmount);
-      await tx.accountBalance.update({
-        where: { id: balanceId },
-        data: { availableBalance: { increment: deposit.netAmount } },
-      });
-    } else {
-      const createdBalance = await tx.accountBalance.create({
-        data: { accountId: deposit.accountId, currencyCode: deposit.currencyCode, availableBalance: deposit.netAmount, lockedBalance: 0 },
-      });
-      balanceId = createdBalance.id;
-    }
-
-    await tx.ledgerEntry.create({
-      data: {
-        transactionId: deposit.transaction.id, accountId: deposit.accountId,
-        currencyCode: deposit.currencyCode, entryType: "CREDIT",
-        amount: deposit.netAmount, balanceBefore, balanceAfter,
-      },
-    });
-    await tx.transactionLeg.create({
-      data: {
-        transactionId: deposit.transaction.id, accountId: deposit.accountId,
-        currencyCode: deposit.currencyCode, entryType: "CREDIT", amount: deposit.netAmount,
-      },
-    });
-
-    const settled = await tx.depositRequest.update({
-      where: { id: deposit.id },
-      data: { status: "SETTLED", paidAt: new Date(), settledAt: new Date(), providerReference: payment.providerReference ?? deposit.providerReference },
-    });
-    await tx.transaction.update({
-      where: { id: deposit.transaction.id },
-      data: { status: "COMPLETED", providerTransactionId: payment.providerPaymentId },
-    });
-    await tx.externalProviderTransaction.upsert({
-      where: { transactionId: deposit.transaction.id },
-      create: {
-        transactionId: deposit.transaction.id, provider: deposit.provider,
-        providerTransactionId: payment.providerPaymentId,
-        externalReference: payment.providerReference ?? deposit.id,
-        currencyCode: deposit.currencyCode, amount: deposit.amount,
-        status: "SUCCESS",
-        responseMetadata: { webhookEventId: payment.eventId, eventType: payment.eventType },
-      },
-      update: {
-        providerTransactionId: payment.providerPaymentId,
-        status: "SUCCESS",
-        responseMetadata: { webhookEventId: payment.eventId, eventType: payment.eventType },
-      },
-    });
-    await tx.depositProviderPayment.updateMany({
-      where: { provider: deposit.provider, providerPaymentId: payment.providerPaymentId },
-      data: { status: "SUCCESS" },
-    });
-    await postDepositJournal(tx, settled, deposit.transaction);
-    await tx.depositProviderSettlement.upsert({
-      where: { provider_settlementReference: { provider: deposit.provider, settlementReference: payment.providerReference ?? payment.providerPaymentId } },
-      create: {
-        depositRequestId: deposit.id, provider: deposit.provider,
-        settlementReference: payment.providerReference ?? payment.providerPaymentId,
-        providerPaymentId: payment.providerPaymentId, amount: deposit.amount,
-        currencyCode: deposit.currencyCode, status: "SUCCESS", settledAt: new Date(),
-      },
-      update: { depositRequestId: deposit.id, status: "SUCCESS", settledAt: new Date() },
+    const { balanceAfter, balanceId } = await creditDeposit(tx, { ...deposit, transaction: deposit.transaction }, {
+      providerPaymentId: payment.providerPaymentId,
+      providerReference: payment.providerReference ?? null,
+      metadata: { webhookEventId: payment.eventId, eventType: payment.eventType },
     });
     await tx.depositReconciliationRecord.create({
       data: {
@@ -527,9 +535,6 @@ export const createDemoFunding = async (user: AuthUser, input: DemoFundingInput,
     throw new AppError("Demo funding is disabled", 403, ErrorCode.FORBIDDEN);
   }
   const amount = new Prisma.Decimal(input.amount);
-  if (amount.lt(depositConfig.minimum) || amount.gt(depositConfig.demoMaximum)) {
-    throw new AppError(`Demo funding maximum is ${depositConfig.demoMaximum.toString()}`, 400, ErrorCode.TRANSACTION_LIMIT_EXCEEDED);
-  }
   if (user.role !== "CUSTOMER" && user.role !== "ADMIN") throw new AppError("Not permitted", 403, ErrorCode.FORBIDDEN);
   const account = await prisma.account.findUnique({ where: { id: input.accountId } });
   if (!account) throw new AppError("Account not found", 404, ErrorCode.RESOURCE_NOT_FOUND);
@@ -540,6 +545,13 @@ export const createDemoFunding = async (user: AuthUser, input: DemoFundingInput,
   const currency = await prisma.currency.findUnique({ where: { code: input.currency }, select: { code: true, isActive: true, decimalPlaces: true } });
   if (!currency?.isActive) throw new AppError("Currency is unavailable", 400, ErrorCode.BAD_REQUEST);
   if (amount.decimalPlaces() > currency.decimalPlaces) throw new AppError("Amount precision exceeds currency decimal places", 400, ErrorCode.BAD_REQUEST);
+  await assertDepositAmountWithinLimits(
+    prisma,
+    amount,
+    currency.code,
+    depositConfig.demoMaximum,
+    `Demo funding maximum is ${depositConfig.demoMaximum.toString()} BDT equivalent`,
+  );
   const ref = `DEMO-${uuid()}`;
   return prisma.$transaction(async (tx) => {
     // Keep lock order consistent with external deposit initiation:
@@ -704,10 +716,16 @@ export const cancelDeposit = async (user: AuthUser, depositId: string, reason?: 
   });
 };
 
-export const reverseDeposit = async (adminUser: AuthUser, depositId: string, reason: string) => {
+/**
+ * Reverses without a second admin. Not reachable over HTTP, where a reversal
+ * goes through deposit-action.service; it exists for scripts and tests.
+ */
+export const reverseDeposit = async (adminUser: AuthUser, depositId: string, reason: string) =>
+  prisma.$transaction((tx) => reverseDepositInTx(tx, adminUser, depositId, reason));
+
+export const reverseDepositInTx = async (tx: Prisma.TransactionClient, adminUser: AuthUser, depositId: string, reason: string) => {
   if (adminUser.role !== "ADMIN") throw new AppError("Admin permission required", 403, ErrorCode.FORBIDDEN);
   if (reason.trim().length < 5) throw new AppError("Reversal reason is required", 400, ErrorCode.BAD_REQUEST);
-  return prisma.$transaction(async (tx) => {
     const locked = await tx.$queryRaw<Array<{ id: string }>>`
       SELECT id FROM deposit_requests WHERE id = CAST(${depositId} AS uuid) FOR UPDATE
     `;
@@ -748,5 +766,4 @@ export const reverseDeposit = async (adminUser: AuthUser, depositId: string, rea
       metadata: { depositId: deposit.id, reversalTransactionId: reversal.id, amount: deposit.netAmount.toString(), currency: deposit.currencyCode, reason },
     }, tx);
     return { depositId: deposit.id, reversalTransactionId: reversal.id, status: "REVERSED" as const };
-  });
 };

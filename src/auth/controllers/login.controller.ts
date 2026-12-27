@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 
-import type { LoginInput } from "../schemas/auth.schema";
-import { loginUser } from "../services/login.service";
+import type { LoginInput, VerifyLoginOtpInput } from "../schemas/auth.schema";
+import { loginUser, verifyStaffLogin } from "../services/login.service";
 import { sendSuccess } from "../../utils/apiResponse";
 
 export const login = async (
@@ -24,6 +24,23 @@ export const login = async (
       result,
       200,
     );
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const verifyLoginOtp = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> => {
+  try {
+    const result = await verifyStaffLogin(req.body as VerifyLoginOtpInput, {
+      requestId: req.requestId,
+      ipAddress: req.ip,
+      userAgent: req.get("user-agent") ?? undefined,
+    });
+    sendSuccess(res, req.requestId, result, 200);
   } catch (error) {
     next(error);
   }

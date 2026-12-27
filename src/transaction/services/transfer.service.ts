@@ -20,7 +20,7 @@ import type { RiskAssessment } from "../../risk/risk.types";
 import { getTransferAuthorizedAccounts } from "../policies/transfer.policy";
 import { getCustomerOwnedActiveInternalBeneficiary } from "../policies/beneficiary.policy";
 import { assertTransferAmountWithinLimits } from "../policies/transaction-limits.policy";
-import { assertDailyTransferLimit } from "./transaction-limits.service";
+import { assertDailyTransferLimit, toBdt } from "./transaction-limits.service";
 
 type LockedAccount = {
   id: string;
@@ -265,7 +265,6 @@ export const prepareTransfer = async (
   riskApproval?: TransferRiskApproval,
 ) => {
   const amount = new Prisma.Decimal(input.amount);
-  assertTransferAmountWithinLimits(amount);
   const perfTransferId = randomUUID();
 
   /* Currency validation outside transaction */
@@ -446,6 +445,12 @@ export const prepareTransfer = async (
       409,
       ErrorCode.CONFLICT,
     );
+  }
+
+  // Single-transfer limits are BDT values. A held transfer that an admin is
+  // approving was checked when submitted; a later rate change must not strand it.
+  if (!riskApproval) {
+    assertTransferAmountWithinLimits(await toBdt(prisma, currency.code, amount));
   }
 
   let riskAssessment: RiskAssessment | null = null;

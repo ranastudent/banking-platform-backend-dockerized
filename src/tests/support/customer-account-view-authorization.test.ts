@@ -202,8 +202,9 @@ describe("SUPPORT Customer Account View Authorization", () => {
     expect(response.body.data.account.id).toBe(account.id);
     expect(response.body.data.account.userId).toBe(customer.id);
     expect(response.body.data.account.user.id).toBe(customer.id);
+    // Support sees only the last four digits.
     expect(response.body.data.account.accountNumber).toBe(
-      account.accountNumber,
+      `****${account.accountNumber.slice(-4)}`,
     );
   });
 

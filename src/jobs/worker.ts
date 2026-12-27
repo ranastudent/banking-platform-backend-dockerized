@@ -1,7 +1,8 @@
 import { registerConfiguredDepositAdapters } from "../deposits/providers/register-configured";
 import { registerConfiguredExternalTransferAdapters } from "../transaction/providers/register-external-transfer";
 import { reconcileStuckExternalTransfers } from "../transaction/services/external-beneficiary-transfer.service";
-import { recoverStuckMonitoringEvents } from "../monitoring/services/monitoring-processing.service";
+import { recoverPendingMonitoringEvents, recoverStuckMonitoringEvents } from "../monitoring/services/monitoring-processing.service";
+import { sweepTransactionsForMonitoring } from "../monitoring/services/monitoring-event.service";
 import { Worker, type Job } from "bullmq";
 import { prisma } from "../config/prisma";
 import { env } from "../config/env";
@@ -76,12 +77,15 @@ const createWorker = (): Worker<BackgroundJobData, void, BackgroundJobName> => {
 let depositReconciliationTimer: NodeJS.Timeout | null = null;
 let withdrawalExpiryTimer: NodeJS.Timeout | null = null;
 let stuckWorkTimer: NodeJS.Timeout | null = null;
+let monitoringSweepTimer: NodeJS.Timeout | null = null;
+let monitoringSweepRunning = false;
 let shuttingDown = false;
 
 const recoverStuckWork = async (): Promise<void> => {
   const tasks = [
     ["external_transfer", reconcileStuckExternalTransfers],
     ["monitoring", recoverStuckMonitoringEvents],
+    ["monitoring_pending", recoverPendingMonitoringEvents],
   ] as const;
   for (const [name, task] of tasks) {
     try {
@@ -94,6 +98,21 @@ const recoverStuckWork = async (): Promise<void> => {
     }
   }
 };
+const sweepMonitoring = async (): Promise<void> => {
+  if (monitoringSweepRunning) return;
+  monitoringSweepRunning = true;
+  try {
+    const count = await sweepTransactionsForMonitoring();
+    if (count > 0) logger.info("monitoring.sweep.completed", { count });
+  } catch (error) {
+    logger.error("monitoring.sweep.failed", {
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
+  } finally {
+    monitoringSweepRunning = false;
+  }
+};
+
 const shutdownWorker = async (signal: string): Promise<void> => {
   if (shuttingDown) return;
   shuttingDown = true;
@@ -109,6 +128,10 @@ const shutdownWorker = async (signal: string): Promise<void> => {
   if (stuckWorkTimer) {
     clearInterval(stuckWorkTimer);
     stuckWorkTimer = null;
+  }
+  if (monitoringSweepTimer) {
+    clearInterval(monitoringSweepTimer);
+    monitoringSweepTimer = null;
   }
   if (worker) await cleanup("worker", () => worker!.close());
   if (workerConnection && workerConnection.status !== "end") await cleanup("worker Redis", () => workerConnection!.quit());
@@ -168,6 +191,9 @@ const start = async (): Promise<void> => {
   stuckWorkTimer = setInterval(() => void recoverStuckWork(), 60 * 1000);
   stuckWorkTimer.unref();
   void recoverStuckWork();
+  monitoringSweepTimer = setInterval(() => void sweepMonitoring(), env.monitoring.sweepSeconds * 1000);
+  monitoringSweepTimer.unref();
+  void sweepMonitoring();
   // Release expired withdrawal holds every minute. The DB sweep uses row
   // locks and conditional status transitions, so multiple worker replicas
   // can safely execute it concurrently.

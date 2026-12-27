@@ -106,3 +106,24 @@ export const getAdminDashboard = async () => {
     frozenAccounts,
   };
 };
+
+/** What the dashboard charts need: activity per day and per type. */
+export const getDashboardTrends = async (days = 14) => {
+  const firstDay = new Date();
+  firstDay.setUTCHours(0, 0, 0, 0);
+  firstDay.setUTCDate(firstDay.getUTCDate() - (days - 1));
+  const [perDay, perType] = await Promise.all([
+    prisma.$queryRaw<Array<{ day: string; completed: bigint; other: bigint }>>`
+      SELECT to_char(created_at, 'YYYY-MM-DD') AS day,
+             COUNT(*) FILTER (WHERE status = 'COMPLETED') AS completed,
+             COUNT(*) FILTER (WHERE status <> 'COMPLETED') AS other
+      FROM transactions WHERE created_at >= ${firstDay} GROUP BY 1`,
+    prisma.transaction.groupBy({ by: ["type"], _count: { _all: true } }),
+  ]);
+  const daily = Array.from({ length: days }, (_, index) => {
+    const date = new Date(firstDay.getTime() + index * 86_400_000).toISOString().slice(0, 10);
+    const found = perDay.find((row) => row.day === date);
+    return { date, completed: Number(found?.completed ?? 0), other: Number(found?.other ?? 0) };
+  });
+  return { daily, byType: perType.map((row) => ({ type: row.type, count: row._count._all })) };
+};

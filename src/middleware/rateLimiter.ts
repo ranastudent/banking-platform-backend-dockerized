@@ -93,6 +93,36 @@ const authRateLimiterImpl = rateLimit({
   ),
 });
 
+const AUTH_LIMIT_MESSAGE =
+  "Too many authentication attempts. Please try again later.";
+
+/**
+ * Each auth action has its own counter, so registering or refreshing a session
+ * never uses up the attempts needed to sign in.
+ */
+const createAuthLimiter = (
+  prefix: string,
+  limit: number,
+  options: { onlyFailures?: boolean; keyByEmail?: boolean } = {},
+) =>
+  rateLimit({
+    windowMs: env.rateLimit.auth.windowMs,
+    limit,
+    keyGenerator: (req) => {
+      const base = rateLimitKeyGenerator(req);
+      if (!options.keyByEmail) return base;
+      const email = (req.body as { email?: unknown } | undefined)?.email;
+      return typeof email === "string"
+        ? `${base}:${email.trim().toLowerCase().slice(0, 254)}`
+        : base;
+    },
+    skipSuccessfulRequests: options.onlyFailures ?? false,
+    store: createRedisStore(prefix),
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    handler: createRateLimitHandler("AUTH_RATE_LIMIT_EXCEEDED", AUTH_LIMIT_MESSAGE),
+  });
+
 const otpRateLimiterImpl = rateLimit({
   windowMs: env.rateLimit.otp.windowMs,
   limit: env.rateLimit.otp.max,
@@ -138,6 +168,25 @@ export const generalRateLimiter = testAwareLimiter(generalRateLimiterImpl, {
   skipInTests: true,
 });
 export const authRateLimiter = testAwareLimiter(authRateLimiterImpl);
+// Login: only failed attempts count. A tight limit per IP + email, and a wider
+// one per IP against trying many different emails.
+export const loginRateLimiters = [
+  testAwareLimiter(createAuthLimiter("rl:login-ip:", env.rateLimit.auth.loginIpMax, { onlyFailures: true })),
+  testAwareLimiter(createAuthLimiter("rl:login:", env.rateLimit.auth.max, { onlyFailures: true, keyByEmail: true })),
+];
+// Second step of a staff sign-in; each code also allows only five tries.
+export const loginOtpRateLimiter = testAwareLimiter(
+  createAuthLimiter("rl:login-otp:", env.rateLimit.auth.loginIpMax, { onlyFailures: true }),
+);
+export const registerRateLimiter = testAwareLimiter(
+  createAuthLimiter("rl:register:", env.rateLimit.auth.max),
+);
+export const passwordResetRateLimiter = testAwareLimiter(
+  createAuthLimiter("rl:password-reset:", env.rateLimit.auth.max),
+);
+export const sessionRateLimiter = testAwareLimiter(
+  createAuthLimiter("rl:session:", env.rateLimit.auth.sessionMax),
+);
 export const otpRateLimiter = testAwareLimiter(otpRateLimiterImpl);
 export const transferRateLimiter = testAwareLimiter(transferRateLimiterImpl);
 export const transactionHistoryRateLimiter = testAwareLimiter(

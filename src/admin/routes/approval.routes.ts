@@ -13,14 +13,14 @@ const router = Router();
 router.get(
   "/fx-requests",
   authenticate,
-  authorize("ADMIN", "AUDITOR", "SUPPORT"),
+  authorize("ADMIN", "AUDITOR"),
   getApprovalRequests,
 );
 
 router.get(
   "/fx-requests/:requestId",
   authenticate,
-  authorize("ADMIN", "AUDITOR", "SUPPORT"),
+  authorize("ADMIN", "AUDITOR"),
   getApprovalRequest,
 );
 

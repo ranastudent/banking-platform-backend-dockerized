@@ -206,7 +206,7 @@ describe("Own FX Request Authorization", () => {
     expect(response.body.data.fxRequest.id).toBe(fxRequest.id);
   });
 
-  it("should allow SUPPORT to view an FX request", async () => {
+  it("should not let SUPPORT view an FX request", async () => {
     const customer = await createUser("CUSTOMER");
     const support = await createUser("SUPPORT");
 
@@ -224,9 +224,7 @@ describe("Own FX Request Authorization", () => {
       .get(`/api/v1/fx-requests/${fxRequest.id}`)
       .set("Authorization", `Bearer ${token}`);
 
-    expect(response.status).toBe(200);
-    expect(response.body.success).toBe(true);
-    expect(response.body.data.fxRequest.id).toBe(fxRequest.id);
+    expect(response.status).toBe(403);
   });
 
   it("should allow AUDITOR to view an FX request", async () => {

@@ -142,7 +142,7 @@ describe("ADMIN User Read Authorization", () => {
     expect(response.body.error.code).toBe("FORBIDDEN");
   });
 
-  it("should reject AUDITOR from viewing a user by ID", async () => {
+  it("should let AUDITOR (read only) view a user by ID", async () => {
     const auditor = await createUser("AUDITOR");
     const targetUser = await createUser("CUSTOMER");
 
@@ -157,9 +157,8 @@ describe("ADMIN User Read Authorization", () => {
       .get(`/api/v1/admin/users/${targetUser.id}`)
       .set("Authorization", `Bearer ${token}`);
 
-    expect(response.status).toBe(403);
-    expect(response.body.success).toBe(false);
-    expect(response.body.error.code).toBe("FORBIDDEN");
+    expect(response.status).toBe(200);
+    expect(response.body.data.user.id).toBe(targetUser.id);
   });
 
   it("should reject unauthenticated access to a user by ID", async () => {

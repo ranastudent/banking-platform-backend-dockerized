@@ -12,13 +12,15 @@ import {
 
 const router = Router();
 
-router.use(authenticate, authorize("ADMIN"));
+// Auditors may look; only admins may act.
+const viewers = authorize("ADMIN", "AUDITOR");
+router.use(authenticate);
 
-router.get("/", getPendingWithdrawals);
-router.get("/:transactionId", getWithdrawal);
-router.post("/:transactionId/approve", approveWithdrawal);
-router.post("/:transactionId/reject", rejectWithdrawal);
-router.post("/:transactionId/complete", completeWithdrawalPayout);
-router.post("/:transactionId/fail", failWithdrawalPayout);
+router.get("/", viewers, getPendingWithdrawals);
+router.get("/:transactionId", viewers, getWithdrawal);
+router.post("/:transactionId/approve", authorize("ADMIN"), approveWithdrawal);
+router.post("/:transactionId/reject", authorize("ADMIN"), rejectWithdrawal);
+router.post("/:transactionId/complete", authorize("ADMIN"), completeWithdrawalPayout);
+router.post("/:transactionId/fail", authorize("ADMIN"), failWithdrawalPayout);
 
 export default router;

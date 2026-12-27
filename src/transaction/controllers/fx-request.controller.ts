@@ -1,3 +1,4 @@
+import { requestIdParam } from "./fx-application.controller";
 import type { Request, Response } from "express";
 import { AppError } from "../../errors/AppError";
 import { ErrorCode } from "../../errors/errorCodes";
@@ -7,7 +8,7 @@ export const getFxRequest = async (
   req: Request,
   res: Response,
 ): Promise<void> => {
-  const requestId = req.params.requestId;
+  const requestId = requestIdParam(req);
 
   if (!req.user) {
     throw new AppError(

@@ -1,13 +1,14 @@
 import { Router } from "express";
 
 import { register } from "../controllers/auth.controller";
-import { login } from "../controllers/login.controller";
+import { login, verifyLoginOtp } from "../controllers/login.controller";
 import { verifyEmailController } from "../controllers/verify-email.controller";
 import { refreshToken } from "../controllers/refresh-token.controller";
 import { logout } from "../controllers/logout.controller";
 
 import {
   loginSchema,
+  verifyLoginOtpSchema,
   registerSchema,
 } from "../schemas/auth.schema";
 
@@ -15,7 +16,14 @@ import { verifyEmailSchema } from "../schemas/verifyEmail.schema";
 import { refreshTokenSchema } from "../schemas/refresh-token.schema";
 
 import { validate } from "../../middleware/validate";
-import { authRateLimiter, otpRateLimiter } from "../../middleware/rateLimiter";
+import {
+  loginRateLimiters,
+  loginOtpRateLimiter,
+  otpRateLimiter,
+  passwordResetRateLimiter,
+  registerRateLimiter,
+  sessionRateLimiter,
+} from "../../middleware/rateLimiter";
 import { authenticate } from "../../middleware/authenticate";
 import { getMe } from "../controllers/me.controller";
 import {
@@ -33,7 +41,7 @@ const router = Router();
 
 router.post(
   "/register",
-  authRateLimiter,
+  registerRateLimiter,
   otpRateLimiter,
   validate({ body: registerSchema }),
   register,
@@ -41,14 +49,21 @@ router.post(
 
 router.post(
   "/login",
-  authRateLimiter,
+  ...loginRateLimiters,
   validate({ body: loginSchema }),
   login,
 );
 
 router.post(
+  "/login/verify-otp",
+  loginOtpRateLimiter,
+  validate({ body: verifyLoginOtpSchema }),
+  verifyLoginOtp,
+);
+
+router.post(
   "/reset-password/request",
-  authRateLimiter,
+  passwordResetRateLimiter,
   otpRateLimiter,
   validate({ body: requestPasswordResetOtpSchema }),
   requestPasswordResetOtpController,
@@ -56,7 +71,7 @@ router.post(
 
 router.post(
   "/reset-password/verify-otp",
-  authRateLimiter,
+  passwordResetRateLimiter,
   otpRateLimiter,
   validate({ body: verifyPasswordResetOtpSchema }),
   verifyPasswordResetOtpController,
@@ -64,7 +79,7 @@ router.post(
 
 router.post(
   "/reset-password",
-  authRateLimiter,
+  passwordResetRateLimiter,
   validate({ body: resetPasswordSchema }),
   resetPasswordController,
 );
@@ -78,14 +93,14 @@ router.post(
 
 router.post(
   "/refresh",
-  authRateLimiter,
+  sessionRateLimiter,
   validate({ body: refreshTokenSchema }),
   refreshToken,
 );
 
 router.post(
   "/logout",
-  authRateLimiter,
+  sessionRateLimiter,
   validate({ body: refreshTokenSchema }),
   logout,
 );

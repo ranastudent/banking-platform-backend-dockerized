@@ -4,16 +4,26 @@ import { prisma } from "../../config/prisma";
 import { AppError } from "../../errors/AppError";
 import { ErrorCode } from "../../errors/errorCodes";
 import { writeAuditLog } from "../../audit/audit.service";
-import { reverseDeposit } from "../services/deposit.request.service";
-import { adminReconcileSchema } from "../schemas/deposit.schema";
+import { depositsNeedingReview, getDepositReview } from "../services/deposit.review.service";
+import { decideDepositAction, listDepositActions, requestDepositAction } from "../services/deposit-action.service";
+import { adminDepositReviewSchema, adminReconcileSchema } from "../schemas/deposit.schema";
 
 const requireAdmin = (req: Request) => {
   if (!req.user || req.user.role !== "ADMIN") throw new AppError("Admin permission required", 403, ErrorCode.FORBIDDEN);
   return req.user;
 };
 
+/** Auditors may look; only admins may act. */
+const requireViewer = (req: Request) => {
+  if (req.user?.role === "AUDITOR") return req.user;
+  return requireAdmin(req);
+};
+
+const isUuid = (value: unknown): value is string =>
+  typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+
 export const adminListDeposits = async (req: Request, res: Response): Promise<void> => {
-  requireAdmin(req);
+  requireViewer(req);
   const page = Number(req.query.page ?? 1);
   const limit = Number(req.query.limit ?? 20);
   if (!Number.isInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 || limit > 100) {
@@ -34,6 +44,8 @@ export const adminListDeposits = async (req: Request, res: Response): Promise<vo
   if (endDate && Number.isNaN(endDate.getTime())) throw new AppError("Invalid endDate", 400, ErrorCode.BAD_REQUEST);
   if (startDate && endDate && startDate > endDate) throw new AppError("startDate must be before endDate", 400, ErrorCode.BAD_REQUEST);
   const where: Prisma.DepositRequestWhereInput = {
+    ...(req.query.review === "required" ? { AND: [depositsNeedingReview] } : {}),
+    ...(req.query.review === "approval" ? { actionRequests: { some: { status: "PENDING" as const } } } : {}),
     ...(status ? { status: status as never } : {}),
     ...(provider ? { provider: provider as never } : {}),
     ...(currency ? { currencyCode: currency } : {}),
@@ -61,6 +73,7 @@ export const adminListDeposits = async (req: Request, res: Response): Promise<vo
         user: { select: { id: true, name: true, email: true } },
         account: { select: { id: true, accountNumber: true } },
         transaction: { select: { reference: true, status: true } },
+        actionRequests: { where: { status: "PENDING" }, select: { action: true } },
       },
     }),
     prisma.depositRequest.count({ where }),
@@ -68,7 +81,7 @@ export const adminListDeposits = async (req: Request, res: Response): Promise<vo
   res.json({
     success: true,
     data: {
-      items: items.map((item) => ({ ...item, amount: item.amount.toString(), fee: item.fee.toString(), netAmount: item.netAmount.toString() })),
+      items: items.map(({ actionRequests, ...item }) => ({ ...item, pendingAction: actionRequests[0]?.action ?? null, amount: item.amount.toString(), fee: item.fee.toString(), netAmount: item.netAmount.toString() })),
       pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
     },
     requestId: req.requestId,
@@ -76,7 +89,7 @@ export const adminListDeposits = async (req: Request, res: Response): Promise<vo
 };
 
 export const adminDepositDetail = async (req: Request, res: Response): Promise<void> => {
-  requireAdmin(req);
+  const viewer = requireViewer(req);
   const id = req.params.depositId;
   if (typeof id !== "string") throw new AppError("Deposit ID required", 400, ErrorCode.BAD_REQUEST);
   const data = await prisma.depositRequest.findUnique({
@@ -97,7 +110,23 @@ export const adminDepositDetail = async (req: Request, res: Response): Promise<v
     },
   });
   if (!data) throw new AppError("Deposit not found", 404, ErrorCode.RESOURCE_NOT_FOUND);
-  res.json({ success: true, data, requestId: req.requestId });
+  const { required, canCredit, blockedReason, notes } = await getDepositReview(prisma, id);
+  const actionRequests = await listDepositActions(id, viewer.id);
+  res.json({ success: true, data: { ...data, review: { required, canCredit, blockedReason, notes }, actionRequests }, requestId: req.requestId });
+};
+
+export const adminReviewDeposit = async (req: Request, res: Response): Promise<void> => {
+  const admin = requireAdmin(req);
+  const id = req.params.depositId;
+  if (typeof id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+    throw new AppError("Deposit not found", 404, ErrorCode.RESOURCE_NOT_FOUND);
+  }
+  const parsed = adminDepositReviewSchema.safeParse(req.body);
+  if (!parsed.success) {
+    throw new AppError(parsed.error.issues[0]?.message ?? "Invalid review decision", 400, ErrorCode.VALIDATION_ERROR);
+  }
+  const data = await requestDepositAction(admin.id, id, parsed.data.decision === "CREDIT" ? "REVIEW_CREDIT" : "REVIEW_REJECT", parsed.data.reason);
+  res.status(202).json({ success: true, data, requestId: req.requestId });
 };
 
 export const adminReconcileDeposit = async (req: Request, res: Response): Promise<void> => {
@@ -159,8 +188,21 @@ export const adminReconcileDeposit = async (req: Request, res: Response): Promis
 export const adminReverseDeposit = async (req: Request, res: Response): Promise<void> => {
   const admin = requireAdmin(req);
   const id = req.params.depositId;
-  if (typeof id !== "string") throw new AppError("Deposit ID required", 400, ErrorCode.BAD_REQUEST);
-  const reason = typeof req.body?.reason === "string" ? req.body.reason : "";
-  const data = await reverseDeposit(admin, id, reason);
+  if (!isUuid(id)) throw new AppError("Deposit not found", 404, ErrorCode.RESOURCE_NOT_FOUND);
+  const reason = typeof req.body?.reason === "string" ? req.body.reason.slice(0, 300) : "";
+  const data = await requestDepositAction(admin.id, id, "REVERSE", reason);
+  res.status(202).json({ success: true, data, requestId: req.requestId });
+};
+
+export const adminDecideDepositAction = async (req: Request, res: Response): Promise<void> => {
+  const admin = requireAdmin(req);
+  const { depositId, actionId } = req.params;
+  if (!isUuid(depositId) || !isUuid(actionId)) throw new AppError("Request not found", 404, ErrorCode.RESOURCE_NOT_FOUND);
+  const decision = req.body?.decision;
+  if (decision !== "APPROVED" && decision !== "REJECTED") {
+    throw new AppError("decision must be APPROVED or REJECTED", 400, ErrorCode.VALIDATION_ERROR);
+  }
+  const comment = typeof req.body?.comment === "string" ? req.body.comment.slice(0, 500) : "";
+  const data = await decideDepositAction(admin.id, depositId, actionId, decision, comment);
   res.json({ success: true, data, requestId: req.requestId });
 };

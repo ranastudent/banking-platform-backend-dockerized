@@ -1,3 +1,5 @@
+import { assertAmountAuthority, withAmountAuthority } from "./amount-authority";
+import { env } from "../../config/env";
 import { Prisma } from "@prisma/client";
 import { assertCustomerActive } from "../../utils/assertCustomerActive";
 import { prisma } from "../../config/prisma";
@@ -178,6 +180,7 @@ export const getAdminPendingWithdrawals = async (
   page: number,
   limit: number,
   status: "PENDING" | "PROCESSING" = "PENDING",
+  adminUserId?: string,
 ) => {
   const skip = (page - 1) * limit;
   const where = { type: "WITHDRAWAL" as const, status };
@@ -211,7 +214,9 @@ export const getAdminPendingWithdrawals = async (
     prisma.transaction.count({ where }),
   ]);
   return {
-    withdrawals,
+    withdrawals: adminUserId
+      ? await withAmountAuthority(prisma, adminUserId, withdrawals, env.withdrawal.superAdminMinBdt)
+      : withdrawals,
     pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
   };
 };
@@ -278,6 +283,9 @@ export const decideAdminWithdrawal = async (
     const now = new Date();
     const isExpired = row.expires_at !== null && row.expires_at <= now;
     const actualDecision = isExpired ? "EXPIRED" : decision;
+    if (actualDecision !== "EXPIRED") {
+      await assertAmountAuthority(tx, adminUserId, { amount: row.amount, currencyCode: row.currency_code }, env.withdrawal.superAdminMinBdt);
+    }
     const balance = await lockBalance(tx, row.source_account_id!, row.currency_code);
 
     if (actualDecision === "APPROVED") {

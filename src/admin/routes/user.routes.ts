@@ -14,14 +14,14 @@ const router = Router();
 router.get(
   "/",
   authenticate,
-  authorize("ADMIN"),
+  authorize("ADMIN", "AUDITOR"),
   getUsers,
 );
 
 router.get(
   "/:userId",
   authenticate,
-  authorize("ADMIN"),
+  authorize("ADMIN", "AUDITOR"),
   getUser,
 );
 

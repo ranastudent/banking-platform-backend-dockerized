@@ -1,0 +1,18 @@
+# Loaded automatically together with docker-compose.yml.
+# Adds the fraud scoring service (shadow mode). It has no published port:
+# only the other containers can reach it.
+services:
+  ml-service:
+    build:
+      context: ./ml-service
+    image: banking-ml-service:local
+    container_name: banking-ml-service
+    restart: unless-stopped
+
+  backend:
+    environment:
+      FRAUD_MODEL_INFERENCE_URL: http://ml-service:8000/predict
+
+  worker:
+    environment:
+      FRAUD_MODEL_INFERENCE_URL: http://ml-service:8000/predict

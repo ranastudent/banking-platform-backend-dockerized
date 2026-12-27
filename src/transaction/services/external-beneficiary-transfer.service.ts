@@ -12,7 +12,7 @@ import { getExternalTransferProviderAdapter } from "../providers/external-transf
 import type { ExternalBeneficiaryTransferInput } from "../schemas/beneficiary.schema";
 import { normalizeExternalBeneficiaryReference, isExternalBeneficiaryVerificationAllowedInCurrentMode } from "./beneficiary-provider.validation";
 import { assertTransferAmountWithinLimits } from "../policies/transaction-limits.policy";
-import { assertDailyTransferLimit } from "./transaction-limits.service";
+import { assertDailyTransferLimit, toBdt } from "./transaction-limits.service";
 import { assessTransferRisk } from "../../risk/services/risk-assessment.service";
 import { recordRiskAssessment } from "../../observability/metrics";
 import { createDecisionExplanationWithClient } from "../../monitoring/services/decision-explanation.service";
@@ -226,7 +226,7 @@ export const prepareExternalBeneficiaryTransfer = async (
   }
 
   const amount = new Prisma.Decimal(input.amount);
-  assertTransferAmountWithinLimits(amount);
+  assertTransferAmountWithinLimits(await toBdt(prisma, input.currency, amount));
 
   const [source, beneficiary, currency] = await Promise.all([
     prisma.account.findFirst({

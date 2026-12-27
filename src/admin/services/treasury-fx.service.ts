@@ -6,9 +6,9 @@ import { AppError } from "../../errors/AppError";
 import { ErrorCode } from "../../errors/errorCodes";
 import type { TreasuryFxInput } from "../schemas/treasury-fx.schema";
 
-export const executeAdminTreasuryFx = async (input:TreasuryFxInput,adminUserId:string,ipAddress?:string,userAgent?:string,idempotencyRecordId?:string) => {
+export const executeAdminTreasuryFx = async (input:TreasuryFxInput,adminUserId:string,ipAddress?:string,userAgent?:string,idempotencyRecordId?:string,client?:Prisma.TransactionClient) => {
   if(input.sourceCurrency===input.targetCurrency) throw new AppError("Source and target currencies must be different",400,ErrorCode.VALIDATION_ERROR);
-  return prisma.$transaction(async tx=>{
+  const run=async(tx:Prisma.TransactionClient)=>{
     const [sourceCurrency,targetCurrency]=await Promise.all([
       tx.currency.findUnique({where:{code:input.sourceCurrency}}),
       tx.currency.findUnique({where:{code:input.targetCurrency}}),
@@ -58,5 +58,6 @@ export const executeAdminTreasuryFx = async (input:TreasuryFxInput,adminUserId:s
       if(completion.count!==1) throw new AppError("Unable to complete idempotency record",409,ErrorCode.CONFLICT);
     }
     return result;
-  },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
+  };
+  return client ? run(client) : prisma.$transaction(run,{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
 };

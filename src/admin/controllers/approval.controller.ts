@@ -2,7 +2,10 @@ import type { Request, Response } from "express";
 import { AppError } from "../../errors/AppError";
 import { ErrorCode } from "../../errors/errorCodes";
 import { approvalDecisionSchema } from "../schemas/approval.schema";
+import { requestIdParam } from "../../transaction/controllers/fx-application.controller";
 import {
+  FX_REQUEST_FILTERS,
+  type FxRequestFilter,
   decideAdminApprovalRequest,
   getAdminApprovalRequestById,
   getAdminApprovalRequests,
@@ -41,7 +44,12 @@ export const getApprovalRequests = async (
     );
   }
 
-  const result = await getAdminApprovalRequests(page, limit);
+  const status = req.query.status ?? "PENDING";
+  if (!FX_REQUEST_FILTERS.includes(status as FxRequestFilter)) {
+    throw new AppError("Invalid status filter", 400, ErrorCode.BAD_REQUEST);
+  }
+
+  const result = await getAdminApprovalRequests(page, limit, status as FxRequestFilter, req.user?.id);
 
   res.status(200).json({
     success: true,
@@ -54,18 +62,7 @@ export const getApprovalRequest = async (
   req: Request,
   res: Response,
 ): Promise<void> => {
-  const requestId = req.params.requestId;
-
-  if (
-    typeof requestId !== "string" ||
-    requestId.trim() === ""
-  ) {
-    throw new AppError(
-      "Request ID is required",
-      400,
-      ErrorCode.BAD_REQUEST,
-    );
-  }
+  const requestId = requestIdParam(req);
 
   const requestData =
     await getAdminApprovalRequestById(requestId);
@@ -91,18 +88,7 @@ export const decideApprovalRequest = async (
     );
   }
 
-  const requestId = req.params.requestId;
-
-  if (
-    typeof requestId !== "string" ||
-    requestId.trim() === ""
-  ) {
-    throw new AppError(
-      "Request ID is required",
-      400,
-      ErrorCode.BAD_REQUEST,
-    );
-  }
+  const requestId = requestIdParam(req);
 
   const parsed = approvalDecisionSchema.safeParse(req.body);
 

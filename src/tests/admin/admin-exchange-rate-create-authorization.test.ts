@@ -1,5 +1,6 @@
 import "../setup";
 import { findUnusedCurrencyCode } from "../helpers/unused-currency";
+import { randomUUID } from "node:crypto";
 import request from "supertest";
 import { afterEach, describe, expect, it } from "vitest";
 import jwt from "jsonwebtoken";
@@ -128,7 +129,6 @@ const validPayload = (
     sellRate: 118,
     spread: 1,
     source: "TEST",
-    version: 1,
     effectiveFrom: new Date(
       Date.now() + 60 * 60 * 1000,
     ).toISOString(),
@@ -136,6 +136,37 @@ const validPayload = (
     status: "ACTIVE",
     ...overrides,
   };
+};
+
+/** An ordinary admin's request can only be approved by a super admin. */
+const createSuperAdmin = async () => {
+  const user = await createTestUser("ADMIN");
+  return prisma.user.update({ where: { id: user.id }, data: { isSuperAdmin: true } });
+};
+
+/** The maker submits; nothing is live yet. */
+const submit = (token: string, payload: object, key: string = randomUUID()) =>
+  request(app)
+    .post("/api/v1/admin/exchange-rates")
+    .set("Authorization", `Bearer ${token}`)
+    .set("Idempotency-Key", key)
+    .send(payload);
+
+const decide = (token: string, changeId: string, decision = "APPROVED") =>
+  request(app)
+    .post(`/api/v1/admin/exchange-rates/changes/${changeId}/decision`)
+    .set("Authorization", `Bearer ${token}`)
+    .send({ decision });
+
+/** Submit as one admin and approve as a second one. */
+const submitAndApprove = async (token: string, payload: object) => {
+  const submitted = await submit(token, payload);
+  expect(submitted.status).toBe(202);
+  const checker = createAccessToken(await createSuperAdmin());
+  const approved = await decide(checker, submitted.body.data.changeRequest.id);
+  expect(approved.status).toBe(200);
+  createdExchangeRateIds.push(approved.body.data.exchangeRate.id);
+  return approved;
 };
 
 afterEach(async () => {
@@ -177,39 +208,61 @@ afterEach(async () => {
 });
 
 describe("ADMIN Exchange Rate Create Authorization", () => {
-  it("should allow ADMIN to create an exchange rate", async () => {
+  it("should make an ADMIN's rate live only after a second admin approves", async () => {
     const admin = await createTestUser("ADMIN");
-    const { baseCurrency, quoteCurrency } =
-      await createCurrencyPair();
-
+    const { baseCurrency, quoteCurrency } = await createCurrencyPair();
+    const pair = { baseCurrency: baseCurrency.code, quoteCurrency: quoteCurrency.code };
     const token = createAccessToken(admin);
+    const key = randomUUID();
+    const payload = validPayload(baseCurrency.code, quoteCurrency.code);
 
-    const payload = validPayload(
-      baseCurrency.code,
-      quoteCurrency.code,
-    );
+    const submitted = await submit(token, payload, key);
+    expect(submitted.status).toBe(202);
+    const changeId = submitted.body.data.changeRequest.id;
+    expect(submitted.body.data.changeRequest.status).toBe("PENDING");
+    expect(await prisma.exchangeRate.count({ where: pair })).toBe(0);
 
-    const response = await request(app)
-      .post("/api/v1/admin/exchange-rates")
-      .set("Authorization", `Bearer ${token}`)
-      .send(payload);
+    // A retry of the same submit replays; a new submit for the pair is refused.
+    const replay = await submit(token, payload, key);
+    expect(replay.body.data.changeRequest.id).toBe(changeId);
+    expect((await submit(token, payload)).status).toBe(409);
+    expect(await prisma.exchangeRateChangeRequest.count({ where: pair })).toBe(1);
 
-    expect(response.status).toBe(201);
-    expect(response.body.success).toBe(true);
+    expect((await decide(token, changeId)).status).toBe(403);
+    const checker = createAccessToken(await createSuperAdmin());
+    const approved = await decide(checker, changeId);
+    expect(approved.status).toBe(200);
+    expect(approved.body.data.exchangeRate.version).toBe(1);
+    expect(approved.body.data.exchangeRate.status).toBe("ACTIVE");
+    createdExchangeRateIds.push(approved.body.data.exchangeRate.id);
 
-    expect(response.body.data.exchangeRate).toBeDefined();
-    expect(response.body.data.exchangeRate.baseCurrency).toBe(
-      baseCurrency.code,
-    );
-    expect(response.body.data.exchangeRate.quoteCurrency).toBe(
-      quoteCurrency.code,
-    );
-    expect(response.body.data.exchangeRate.version).toBe(1);
-    expect(response.body.data.exchangeRate.status).toBe("ACTIVE");
+    expect((await decide(checker, changeId)).status).toBe(409);
+    expect((await decide(checker, changeId, "REJECTED")).status).toBe(409);
+    expect(await prisma.exchangeRate.count({ where: pair })).toBe(1);
+  });
 
-    createdExchangeRateIds.push(
-      response.body.data.exchangeRate.id,
-    );
+  it("should let the requester cancel, leaving rates untouched", async () => {
+    const token = createAccessToken(await createTestUser("ADMIN"));
+    const { baseCurrency, quoteCurrency } = await createCurrencyPair();
+    const pair = { baseCurrency: baseCurrency.code, quoteCurrency: quoteCurrency.code };
+    const submitted = await submit(token, validPayload(baseCurrency.code, quoteCurrency.code));
+
+    expect((await decide(token, submitted.body.data.changeRequest.id, "REJECTED")).status).toBe(200);
+    expect(await prisma.exchangeRate.count({ where: pair })).toBe(0);
+    expect((await submit(token, validPayload(baseCurrency.code, quoteCurrency.code))).status).toBe(202);
+  });
+
+  it("should approve only once when two admins approve at the same moment", async () => {
+    const token = createAccessToken(await createTestUser("ADMIN"));
+    const { baseCurrency, quoteCurrency } = await createCurrencyPair();
+    const submitted = await submit(token, validPayload(baseCurrency.code, quoteCurrency.code));
+    const changeId = submitted.body.data.changeRequest.id;
+    const checkers = [await createSuperAdmin(), await createSuperAdmin()];
+
+    const results = await Promise.all(checkers.map((user) => decide(createAccessToken(user), changeId)));
+    expect(results.map((result) => result.status).sort()).toEqual([200, 409]);
+    createdExchangeRateIds.push(results.find((result) => result.status === 200)!.body.data.exchangeRate.id);
+    expect(await prisma.exchangeRate.count({ where: { baseCurrency: baseCurrency.code, quoteCurrency: quoteCurrency.code } })).toBe(1);
   });
 
   it("should reject CUSTOMER from creating an exchange rate", async () => {
@@ -221,6 +274,7 @@ describe("ADMIN Exchange Rate Create Authorization", () => {
 
     const response = await request(app)
       .post("/api/v1/admin/exchange-rates")
+      .set("Idempotency-Key", randomUUID())
       .set("Authorization", `Bearer ${token}`)
       .send(validPayload(baseCurrency.code, quoteCurrency.code));
 
@@ -238,6 +292,7 @@ describe("ADMIN Exchange Rate Create Authorization", () => {
 
     const response = await request(app)
       .post("/api/v1/admin/exchange-rates")
+      .set("Idempotency-Key", randomUUID())
       .set("Authorization", `Bearer ${token}`)
       .send(validPayload(baseCurrency.code, quoteCurrency.code));
 
@@ -255,6 +310,7 @@ describe("ADMIN Exchange Rate Create Authorization", () => {
 
     const response = await request(app)
       .post("/api/v1/admin/exchange-rates")
+      .set("Idempotency-Key", randomUUID())
       .set("Authorization", `Bearer ${token}`)
       .send(validPayload(baseCurrency.code, quoteCurrency.code));
 
@@ -269,6 +325,7 @@ describe("ADMIN Exchange Rate Create Authorization", () => {
 
     const response = await request(app)
       .post("/api/v1/admin/exchange-rates")
+      .set("Idempotency-Key", randomUUID())
       .send(validPayload(baseCurrency.code, quoteCurrency.code));
 
     expect(response.status).toBe(401);
@@ -285,6 +342,7 @@ describe("ADMIN Exchange Rate Create Authorization", () => {
 
     const response = await request(app)
       .post("/api/v1/admin/exchange-rates")
+      .set("Idempotency-Key", randomUUID())
       .set("Authorization", `Bearer ${refreshToken}`)
       .send(validPayload(baseCurrency.code, quoteCurrency.code));
 
@@ -301,6 +359,7 @@ describe("ADMIN Exchange Rate Create Authorization", () => {
 
     const response = await request(app)
       .post("/api/v1/admin/exchange-rates")
+      .set("Idempotency-Key", randomUUID())
       .set("Authorization", `Bearer ${token}`)
       .send({
         quoteCurrency: quoteCurrency.code,
@@ -321,6 +380,7 @@ describe("ADMIN Exchange Rate Create Authorization", () => {
 
     const response = await request(app)
       .post("/api/v1/admin/exchange-rates")
+      .set("Idempotency-Key", randomUUID())
       .set("Authorization", `Bearer ${token}`)
       .send(
         validPayload("USDT", "BDT"),
@@ -339,6 +399,7 @@ describe("ADMIN Exchange Rate Create Authorization", () => {
 
     const response = await request(app)
       .post("/api/v1/admin/exchange-rates")
+      .set("Idempotency-Key", randomUUID())
       .set("Authorization", `Bearer ${token}`)
       .send(
         validPayload(currency.code, currency.code),
@@ -357,6 +418,7 @@ describe("ADMIN Exchange Rate Create Authorization", () => {
 
     const response = await request(app)
       .post("/api/v1/admin/exchange-rates")
+      .set("Idempotency-Key", randomUUID())
       .set("Authorization", `Bearer ${token}`)
       .send(
         validPayload(await findUnusedCurrencyCode(), quoteCurrency.code),
@@ -375,6 +437,7 @@ describe("ADMIN Exchange Rate Create Authorization", () => {
 
     const response = await request(app)
       .post("/api/v1/admin/exchange-rates")
+      .set("Idempotency-Key", randomUUID())
       .set("Authorization", `Bearer ${token}`)
       .send(
         validPayload(baseCurrency.code, await findUnusedCurrencyCode()),
@@ -403,6 +466,7 @@ describe("ADMIN Exchange Rate Create Authorization", () => {
 
     const response = await request(app)
       .post("/api/v1/admin/exchange-rates")
+      .set("Idempotency-Key", randomUUID())
       .set("Authorization", `Bearer ${token}`)
       .send(
         validPayload(
@@ -434,6 +498,7 @@ describe("ADMIN Exchange Rate Create Authorization", () => {
 
     const response = await request(app)
       .post("/api/v1/admin/exchange-rates")
+      .set("Idempotency-Key", randomUUID())
       .set("Authorization", `Bearer ${token}`)
       .send(
         validPayload(
@@ -456,6 +521,7 @@ describe("ADMIN Exchange Rate Create Authorization", () => {
 
     const response = await request(app)
       .post("/api/v1/admin/exchange-rates")
+      .set("Idempotency-Key", randomUUID())
       .set("Authorization", `Bearer ${token}`)
       .send(
         validPayload(
@@ -472,29 +538,13 @@ describe("ADMIN Exchange Rate Create Authorization", () => {
     expect(response.body.error.code).toBe("VALIDATION_ERROR");
   });
 
-  it("should reject an invalid version", async () => {
-    const admin = await createTestUser("ADMIN");
-    const { baseCurrency, quoteCurrency } =
-      await createCurrencyPair();
+  it("should assign the version itself and ignore one sent by the client", async () => {
+    const token = createAccessToken(await createTestUser("ADMIN"));
+    const { baseCurrency, quoteCurrency } = await createCurrencyPair();
+    const payload = validPayload(baseCurrency.code, quoteCurrency.code, { version: 99 });
 
-    const token = createAccessToken(admin);
-
-    const response = await request(app)
-      .post("/api/v1/admin/exchange-rates")
-      .set("Authorization", `Bearer ${token}`)
-      .send(
-        validPayload(
-          baseCurrency.code,
-          quoteCurrency.code,
-          {
-            version: 0,
-          },
-        ),
-      );
-
-    expect(response.status).toBe(400);
-    expect(response.body.success).toBe(false);
-    expect(response.body.error.code).toBe("VALIDATION_ERROR");
+    expect((await submitAndApprove(token, payload)).body.data.exchangeRate.version).toBe(1);
+    expect((await submitAndApprove(token, payload)).body.data.exchangeRate.version).toBe(2);
   });
 
   it("should reject an invalid effective date range", async () => {
@@ -514,6 +564,7 @@ describe("ADMIN Exchange Rate Create Authorization", () => {
 
     const response = await request(app)
       .post("/api/v1/admin/exchange-rates")
+      .set("Idempotency-Key", randomUUID())
       .set("Authorization", `Bearer ${token}`)
       .send(
         validPayload(
@@ -540,6 +591,7 @@ describe("ADMIN Exchange Rate Create Authorization", () => {
 
     const response = await request(app)
       .post("/api/v1/admin/exchange-rates")
+      .set("Idempotency-Key", randomUUID())
       .set("Authorization", `Bearer ${token}`)
       .send(
         validPayload(
@@ -566,6 +618,7 @@ describe("ADMIN Exchange Rate Create Authorization", () => {
 
     const response = await request(app)
       .post("/api/v1/admin/exchange-rates")
+      .set("Idempotency-Key", randomUUID())
       .set("Authorization", `Bearer ${token}`)
       .send(
         validPayload(
@@ -583,161 +636,43 @@ describe("ADMIN Exchange Rate Create Authorization", () => {
     expect(response.body.error.code).toBe("VALIDATION_ERROR");
   });
 
-  it("should reject a duplicate currency-pair version", async () => {
-    const admin = await createTestUser("ADMIN");
-    const { baseCurrency, quoteCurrency } =
-      await createCurrencyPair();
-
-    const token = createAccessToken(admin);
-
-    const payload = validPayload(
-      baseCurrency.code,
-      quoteCurrency.code,
-      {
-        version: 1,
-        status: "INACTIVE",
-      },
-    );
-
-    const firstResponse = await request(app)
-      .post("/api/v1/admin/exchange-rates")
-      .set("Authorization", `Bearer ${token}`)
-      .send(payload);
-
-    expect(firstResponse.status).toBe(201);
-
-    createdExchangeRateIds.push(
-      firstResponse.body.data.exchangeRate.id,
-    );
-
-    const secondResponse = await request(app)
-      .post("/api/v1/admin/exchange-rates")
-      .set("Authorization", `Bearer ${token}`)
-      .send(payload);
-
-    expect(secondResponse.status).toBe(409);
-    expect(secondResponse.body.success).toBe(false);
-    expect(secondResponse.body.error.code).toBe("CONFLICT");
-  });
-
   it("should end the previous version when the new version starts", async () => {
-    const admin = await createTestUser("ADMIN");
-    const { baseCurrency, quoteCurrency } =
-      await createCurrencyPair();
+    const token = createAccessToken(await createTestUser("ADMIN"));
+    const { baseCurrency, quoteCurrency } = await createCurrencyPair();
 
-    const token = createAccessToken(admin);
+    const first = await submitAndApprove(token, validPayload(baseCurrency.code, quoteCurrency.code));
+    const second = await submitAndApprove(token, validPayload(baseCurrency.code, quoteCurrency.code, {
+      rate: 118.5, buyRate: 118, sellRate: 119,
+      effectiveFrom: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
+    }));
 
-    const firstResponse = await request(app)
-      .post("/api/v1/admin/exchange-rates")
-      .set("Authorization", `Bearer ${token}`)
-      .send(
-        validPayload(
-          baseCurrency.code,
-          quoteCurrency.code,
-          {
-            version: 1,
-            status: "ACTIVE",
-          },
-        ),
-      );
-
-    expect(firstResponse.status).toBe(201);
-
-    const firstRateId =
-      firstResponse.body.data.exchangeRate.id;
-
-    createdExchangeRateIds.push(firstRateId);
-
-    const secondResponse = await request(app)
-      .post("/api/v1/admin/exchange-rates")
-      .set("Authorization", `Bearer ${token}`)
-      .send(
-        validPayload(
-          baseCurrency.code,
-          quoteCurrency.code,
-          {
-            rate: 118.5,
-            buyRate: 118,
-            sellRate: 119,
-            version: 2,
-            status: "ACTIVE",
-          },
-        ),
-      );
-
-    expect(secondResponse.status).toBe(201);
-
-    const secondRateId =
-      secondResponse.body.data.exchangeRate.id;
-
-    createdExchangeRateIds.push(secondRateId);
-
-    const previousRate =
-      await prisma.exchangeRate.findUnique({
-        where: {
-          id: firstRateId,
-        },
-      });
-
-    const newRate =
-      await prisma.exchangeRate.findUnique({
-        where: {
-          id: secondRateId,
-        },
-      });
-
+    const previousRate = await prisma.exchangeRate.findUnique({ where: { id: first.body.data.exchangeRate.id } });
+    const newRate = await prisma.exchangeRate.findUnique({ where: { id: second.body.data.exchangeRate.id } });
     // The new rate starts later, so the previous one stays active until then.
     expect(previousRate?.status).toBe("ACTIVE");
     expect(previousRate?.effectiveTo).toEqual(newRate?.effectiveFrom);
-
     expect(newRate?.status).toBe("ACTIVE");
     expect(newRate?.version).toBe(2);
   });
 
-  it("should create an audit log after successful exchange-rate creation", async () => {
+  it("should record both admins in the audit log", async () => {
     const admin = await createTestUser("ADMIN");
-    const { baseCurrency, quoteCurrency } =
-      await createCurrencyPair();
-
-    const token = createAccessToken(admin);
-
-    const response = await request(app)
-      .post("/api/v1/admin/exchange-rates")
-      .set("Authorization", `Bearer ${token}`)
-      .send(
-        validPayload(
-          baseCurrency.code,
-          quoteCurrency.code,
-        ),
-      );
-
-    expect(response.status).toBe(201);
-
-    const exchangeRateId =
-      response.body.data.exchangeRate.id;
-
-    createdExchangeRateIds.push(exchangeRateId);
+    const { baseCurrency, quoteCurrency } = await createCurrencyPair();
+    const approved = await submitAndApprove(createAccessToken(admin), validPayload(baseCurrency.code, quoteCurrency.code));
 
     const auditLog = await prisma.auditLog.findFirst({
-      where: {
-        action: "EXCHANGE_RATE_CREATED",
-        entityType: "EXCHANGE_RATE",
-        entityId: exchangeRateId,
-        userId: admin.id,
-      },
-      orderBy: {
-        createdAt: "desc",
-      },
+      where: { action: "EXCHANGE_RATE_CREATED", entityType: "EXCHANGE_RATE", entityId: approved.body.data.exchangeRate.id },
     });
-
-    expect(auditLog).not.toBeNull();
-
+    expect(auditLog?.userId).toBe(approved.body.data.changeRequest.reviewedById);
+    expect(auditLog?.userId).not.toBe(admin.id);
     expect(auditLog?.metadata).toEqual({
       baseCurrency: baseCurrency.code,
       quoteCurrency: quoteCurrency.code,
       version: 1,
       rate: 117.5,
       status: "ACTIVE",
+      requestedById: admin.id,
+      changeRequestId: approved.body.data.changeRequest.id,
     });
   });
 
@@ -750,6 +685,7 @@ describe("ADMIN Exchange Rate Create Authorization", () => {
 
     const response = await request(app)
       .post("/api/v1/admin/exchange-rates")
+      .set("Idempotency-Key", randomUUID())
       .set("Authorization", `Bearer ${token}`)
       .send(
         validPayload(
@@ -758,14 +694,11 @@ describe("ADMIN Exchange Rate Create Authorization", () => {
         ),
       );
 
-    expect(response.status).toBe(201);
+    expect(response.status).toBe(202);
 
     expect(response.body.requestId).toBeDefined();
     expect(typeof response.body.requestId).toBe("string");
     expect(response.body.requestId.length).toBeGreaterThan(0);
 
-    createdExchangeRateIds.push(
-      response.body.data.exchangeRate.id,
-    );
   });
 });

@@ -8,8 +8,10 @@ const severityFor = (score: number): DetectionResult["severity"] =>
 /** Robust-ish z-score with a minimum history requirement; advisory only. */
 export const detectTransactionAnomalies = async (event: any): Promise<DetectionResult[]> => {
   if (!event.transactionId || !event.accountId) return [];
-  const tx = await db.transaction.findUnique({ where: { id: event.transactionId }, select: { amount: true, currencyCode: true, createdAt: true, status: true } });
+  const tx = await db.transaction.findUnique({ where: { id: event.transactionId }, select: { amount: true, currencyCode: true, createdAt: true, status: true, sourceAccountId: true } });
   if (!tx || tx.status !== "COMPLETED") return [];
+  // The baseline is the account's outgoing history; money received is not comparable with it.
+  if (tx.sourceAccountId !== event.accountId) return [];
   const history = await db.transaction.findMany({
     where: { sourceAccountId: event.accountId, currencyCode: tx.currencyCode, status: "COMPLETED", createdAt: { lt: tx.createdAt } },
     orderBy: { createdAt: "desc" }, take: 100, select: { amount: true },

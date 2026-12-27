@@ -22,6 +22,11 @@ export const adjustCurrencyReserveSchema = z.object({
     .max(500, "Reason must not exceed 500 characters"),
 });
 
+export const reserveAdjustmentDecisionSchema = z.object({
+  decision: z.enum(["APPROVED", "REJECTED"]),
+  comment: z.string().trim().max(500).optional(),
+});
+
 export type AdjustCurrencyReserveInput = z.infer<
   typeof adjustCurrencyReserveSchema
 >;

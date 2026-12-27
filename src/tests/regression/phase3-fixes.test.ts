@@ -31,17 +31,17 @@ beforeAll(async () => {
 afterAll(() => { process.env.TRANSACTION_OTP_REQUIRED = "false"; });
 
 describe("phase 3 controls", () => {
-  it("stops an admin approving their own withdrawal", async () => {
+  it("lets only the customer start a withdrawal, and an admin settle it", async () => {
     const [customer, maker, checker] = [await user("CUSTOMER"), await user("ADMIN"), await user("ADMIN")];
     const acc = await account(customer.id);
-    const created = await withdraw(maker, acc.id, { amount: "10", currency: "BDT" });
+    expect((await withdraw(maker, acc.id, { amount: "10", currency: "BDT" })).status).toBe(403);
+    const created = await withdraw(customer, acc.id, { amount: "10", currency: "BDT" });
     const txId = created.body.data.transaction.id;
     const approve = (u: U) => request(app).post(`/api/v1/admin/withdrawals/${txId}/approve`).set("Authorization", auth(u)).send({});
-    expect((await approve(maker)).status).toBe(403);
+    expect((await approve(customer)).status).toBe(403);
     expect((await approve(checker)).status).toBe(200);
     const complete = (u: U) => request(app).post(`/api/v1/admin/withdrawals/${txId}/complete`).set("Authorization", auth(u)).send({ payoutReference: "BANK-1" });
-    expect((await complete(maker)).status).toBe(403);
-    expect((await complete(checker)).status).toBe(200);
+    expect((await complete(maker)).status).toBe(200);
   });
 
   it("applies the daily withdrawal limit per customer, not per account", async () => {

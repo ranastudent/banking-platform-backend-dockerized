@@ -6,7 +6,7 @@ import { Prisma } from "@prisma/client";
 import app from "../../app";
 import { prisma } from "../../config/prisma";
 import { generateAccessToken } from "../../auth/utils/jwt";
-import { createAdminExchangeRate } from "../../admin/services/exchange-rate.service";
+import { createExchangeRateDirectly } from "../../admin/services/exchange-rate.service";
 import { createExternalDeposit } from "../../deposits/services/deposit.request.service";
 import { runDepositReconciliation } from "../../deposits/services/deposit.reconciliation.service";
 import { createMockDepositAdapters } from "../../deposits/providers/adapters/mock.adapter";
@@ -47,11 +47,9 @@ beforeAll(async () => {
 describe("phase 2: FX and rates", () => {
   it("keeps the current rate until a future rate starts, then exchanges once per key", async () => {
     const admin = await user("ADMIN");
-    const last = await prisma.exchangeRate.aggregate({ where: { baseCurrency: "USD", quoteCurrency: "JPY" }, _max: { version: true } });
-    const v = (last._max.version ?? 0) + 1;
     const base = { baseCurrency: "USD", quoteCurrency: "JPY", status: "ACTIVE" as const };
-    await createAdminExchangeRate({ ...base, rate: 150.555, version: v, effectiveFrom: new Date(Date.now() - 1000) }, admin.id);
-    await createAdminExchangeRate({ ...base, rate: 999, version: v + 1, effectiveFrom: new Date(Date.now() + 86_400_000) }, admin.id);
+    await createExchangeRateDirectly({ ...base, rate: 150.555, effectiveFrom: new Date(Date.now() - 1000) }, admin.id);
+    await createExchangeRateDirectly({ ...base, rate: 999, effectiveFrom: new Date(Date.now() + 86_400_000) }, admin.id);
 
     const customer = await user("CUSTOMER");
     const acc = await account(customer.id);
@@ -77,7 +75,7 @@ describe("phase 2: FX and rates", () => {
 
     const treasury = await request(app).post("/api/v1/admin/treasury-fx/convert").set("Authorization", auth(admin)).set("Idempotency-Key", id())
       .send({ sourceCurrency: "USD", targetCurrency: "JPY", sourceAmount: "100", reason: "liquidity test" });
-    expect(treasury.status).toBe(201);
+    expect(treasury.status).toBe(202); // a second admin has to approve it
   });
 });
 

@@ -10,6 +10,7 @@ import {
 } from "../utils/jwt";
 import { hashRefreshToken } from "../utils/refreshTokenHash";
 import { writeAuditLog, writeSecurityAuditLogSafely } from "../../audit/audit.service";
+import { consumeStaffLoginChallenge, isStaffOtpRequired, startStaffLoginChallenge } from "./staff-login-otp.service";
 import type { AuditContext } from "../../audit/audit.types";
 
 const MAX_LOGIN_ATTEMPTS = 5;
@@ -152,6 +153,40 @@ export const loginUser = async (
     );
   }
 
+  if (isStaffOtpRequired(user.role)) {
+    return startStaffLoginChallenge(user);
+  }
+
+  return issueSession(user, auditContext);
+};
+
+/** Second step of a staff sign-in. */
+export const verifyStaffLogin = async (
+  input: { challengeId: string; otp: string },
+  auditContext: AuditContext = {},
+) => {
+  const userId = await consumeStaffLoginChallenge(input.challengeId, input.otp, (id) =>
+    writeSecurityAuditLogSafely({
+      action: "LOGIN_FAILED", resource: "USER", resourceId: id, userId: id,
+      success: false, failureReason: "Wrong sign-in code", ...auditContext,
+      metadata: { reason: "INVALID_OTP" },
+    }).then(() => undefined));
+
+  // The account may have been blocked while the code was on its way.
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, email: true, role: true, status: true, emailVerifiedAt: true },
+  });
+  if (!user || user.status !== "ACTIVE" || !user.emailVerifiedAt) {
+    throw new AppError("Your account is not active", 403, ErrorCode.FORBIDDEN);
+  }
+  return issueSession(user, auditContext);
+};
+
+const issueSession = async (
+  user: { id: string; email: string; role: AuthUser["role"]; status: AuthUser["status"] },
+  auditContext: AuditContext,
+) => {
   const authUser: AuthUser = {
     id: user.id,
     email: user.email,

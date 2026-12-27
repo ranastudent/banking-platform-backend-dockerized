@@ -110,7 +110,8 @@ const buildFxRequestWhere = (
         | "REJECTED"
         | "NEEDS_MORE_INFORMATION"
         | "EXPIRED"
-        | "CANCELLED",
+        | "CANCELLED"
+        | "USED",
     }),
 
     ...(filters.userId !== undefined && {

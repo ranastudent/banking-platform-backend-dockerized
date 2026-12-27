@@ -22,6 +22,9 @@ export const revokeRefreshToken = async (
 export const revokeAllRefreshTokensForUser = async (
   userId: string,
 ): Promise<number> => {
+  // A half-finished staff sign-in (password given, code not yet) ends as well.
+  await prisma.loginOtp.updateMany({ where: { userId, consumedAt: null }, data: { consumedAt: new Date() } });
+
   const result = await prisma.refreshToken.updateMany({
     where: {
       userId,

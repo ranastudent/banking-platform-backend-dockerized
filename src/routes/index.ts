@@ -32,6 +32,7 @@ import transferRoutes from "../transaction/routes/transfer.routes";
 import notificationRoutes from "../notifications/routes/notification.routes";
 import riskReviewRoutes from "../risk/routes/risk-review.routes";
 import monitoringRoutes from "../monitoring/routes/monitoring.routes";
+import accountFreezeRoutes from "../risk/routes/account-freeze.routes";
 import fraudRoutes from "../monitoring/routes/fraud.routes";
 import customerDecisionRoutes from "../monitoring/routes/customer-decision.routes";
 import decisionAppealAdminRoutes from "../monitoring/routes/decision-appeal-admin.routes";
@@ -42,7 +43,14 @@ import adminTreasuryFxRoutes from "../admin/routes/treasury-fx.routes";
 import depositRoutes from "../deposits/routes/deposit.routes";
 import adminDepositRoutes from "../deposits/routes/admin-deposit.routes";
 
+import adminChangeRequestRoutes from "../admin/routes/change-request.routes";
+import staffRoutes from "../admin/routes/staff.routes";
+import { dataAccessGuard } from "../middleware/dataAccessGuard";
+
 const router = Router();
+
+// Records who looked at customer data, and hides parts of it from support.
+router.use(dataAccessGuard);
 
 router.use("/auth", authRoutes);
 router.use("/admin", adminRoutes);
@@ -81,10 +89,13 @@ router.use("/accounts", accountRoutes);
 router.use("/notifications", notificationRoutes);
 router.use("/admin/risk-reviews", riskReviewRoutes);
 router.use("/admin/monitoring", monitoringRoutes);
+router.use("/admin/account-freezes", accountFreezeRoutes);
 router.use("/admin/fraud", fraudRoutes);
 router.use("/admin/decision-appeals", decisionAppealAdminRoutes);
 router.use("/admin/security-incidents", securityIncidentAdminRoutes);
 router.use("/admin/fraud-models", fraudModelRoutes);
+router.use("/admin/change-requests", adminChangeRequestRoutes);
+router.use("/admin/staff", staffRoutes);
 router.use("/customer/decision-explanations", customerDecisionRoutes);
 
 export default router;

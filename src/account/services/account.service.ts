@@ -1,3 +1,4 @@
+import { isFrozenByBank } from "../../risk/services/account-freeze.service";
 import { randomInt } from "crypto";
 
 import { prisma } from "../../config/prisma";
@@ -474,6 +475,15 @@ export const updateCustomerAccountStatus = async (
           "Closed account cannot be modified",
           409,
           ErrorCode.CONFLICT,
+        );
+      }
+
+      // A freeze placed by the bank can only be lifted by the bank.
+      if (status !== "FROZEN" && await isFrozenByBank(tx, accountId)) {
+        throw new AppError(
+          "The bank has frozen this account. Please contact support",
+          403,
+          ErrorCode.FORBIDDEN,
         );
       }
 

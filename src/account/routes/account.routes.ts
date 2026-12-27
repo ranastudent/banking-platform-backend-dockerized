@@ -82,10 +82,11 @@ router.post(
   requestWithdrawalOtp,
 );
 
+// Only the account owner takes money out; staff cannot start a withdrawal.
 router.post(
   "/:accountId/withdrawals",
   authenticate,
-  authorize("CUSTOMER", "ADMIN"),
+  authorize("CUSTOMER"),
   validate({
     body: withdrawalSchema,
   }),

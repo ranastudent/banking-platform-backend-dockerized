@@ -30,6 +30,7 @@ export const auditorFxRequestQuerySchema = z
         "NEEDS_MORE_INFORMATION",
         "EXPIRED",
         "CANCELLED",
+        "USED",
       ])
       .optional(),
 

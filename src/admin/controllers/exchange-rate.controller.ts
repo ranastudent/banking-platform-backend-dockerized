@@ -5,8 +5,12 @@ import {
   getAdminExchangeRateById,
   getAdminExchangeRates,
 } from "../services/exchange-rate.service";
-import { createExchangeRateSchema } from "../schemas/exchange-rate.schema";
-import { createAdminExchangeRate } from "../services/exchange-rate.service";
+import { createExchangeRateSchema, exchangeRateDecisionSchema } from "../schemas/exchange-rate.schema";
+import {
+  decideExchangeRateChange,
+  listExchangeRateChanges,
+  requestExchangeRateChange,
+} from "../services/exchange-rate.service";
 
 export const createExchangeRate = async (
   req: Request,
@@ -30,20 +34,51 @@ export const createExchangeRate = async (
     );
   }
 
-  const exchangeRate = await createAdminExchangeRate(
+  const data = await requestExchangeRateChange(
     parsed.data,
     req.user.id,
     req.ip,
     req.get("user-agent"),
+    res.locals.idempotencyRecordId,
   );
 
-  res.status(201).json({
-    success: true,
-    data: {
-      exchangeRate,
-    },
-    requestId: req.requestId,
-  });
+  res.status(202).json({ success: true, data, requestId: req.requestId });
+};
+
+export const getExchangeRateChanges = async (req: Request, res: Response): Promise<void> => {
+  const page = typeof req.query.page === "string" ? Number(req.query.page) : 1;
+  const limit = typeof req.query.limit === "string" ? Number(req.query.limit) : 20;
+  if (!Number.isInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+    throw new AppError("Invalid pagination values", 400, ErrorCode.BAD_REQUEST);
+  }
+  const status = req.query.status;
+  if (status !== undefined && status !== "PENDING" && status !== "APPROVED" && status !== "REJECTED") {
+    throw new AppError("Invalid status filter", 400, ErrorCode.BAD_REQUEST);
+  }
+  if (!req.user) throw new AppError("Authentication required", 401, ErrorCode.UNAUTHORIZED);
+  const data = await listExchangeRateChanges(req.user.id, page, limit, status);
+  res.status(200).json({ success: true, data, requestId: req.requestId });
+};
+
+export const decideExchangeRateChangeRequest = async (req: Request, res: Response): Promise<void> => {
+  if (!req.user) throw new AppError("Authentication required", 401, ErrorCode.UNAUTHORIZED);
+  const id = req.params.changeId;
+  if (typeof id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+    throw new AppError("Rate change request not found", 404, ErrorCode.RESOURCE_NOT_FOUND);
+  }
+  const parsed = exchangeRateDecisionSchema.safeParse(req.body);
+  if (!parsed.success) {
+    throw new AppError(parsed.error.issues[0]?.message ?? "Invalid decision", 400, ErrorCode.VALIDATION_ERROR);
+  }
+  const data = await decideExchangeRateChange(
+    id,
+    req.user.id,
+    parsed.data.decision,
+    parsed.data.comment,
+    req.ip,
+    req.get("user-agent"),
+  );
+  res.status(200).json({ success: true, data, requestId: req.requestId });
 };
 
 export const getExchangeRates = async (

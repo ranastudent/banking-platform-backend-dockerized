@@ -1,8 +1,10 @@
 import { Router } from "express";
 import { authenticate } from "../../middleware/authenticate";
 import { authorize } from "../../middleware/authorize";
-import { ingestEvent, retryEvent } from "../controllers/monitoring.controller";
+import { getEvent, ingestEvent, listEvents, retryEvent } from "../controllers/monitoring.controller";
 const router = Router();
+router.get("/events", authenticate, authorize("ADMIN", "RISK_ANALYST", "AUDITOR"), listEvents);
+router.get("/events/:eventId", authenticate, authorize("ADMIN", "RISK_ANALYST", "AUDITOR"), getEvent);
 router.post("/events", authenticate, authorize("ADMIN"), ingestEvent);
-router.post("/events/:eventId/reprocess", authenticate, authorize("ADMIN"), retryEvent);
+router.post("/events/:eventId/reprocess", authenticate, authorize("ADMIN", "RISK_ANALYST"), retryEvent);
 export default router;

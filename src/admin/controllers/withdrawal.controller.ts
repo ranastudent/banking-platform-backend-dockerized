@@ -33,7 +33,7 @@ export const getPendingWithdrawals = async (req: Request, res: Response): Promis
   if (!status.success) {
     throw new AppError("Status must be PENDING or PROCESSING", 400, ErrorCode.BAD_REQUEST);
   }
-  const data = await getAdminPendingWithdrawals(page, limit, status.data);
+  const data = await getAdminPendingWithdrawals(page, limit, status.data, req.user?.id);
   res.status(200).json({ success: true, data, requestId: req.requestId });
 };
 

@@ -28,11 +28,10 @@ export const processMonitoringEvent = async (eventId: string) => {
 
     const detections = await detectTransactionAnomalies(event);
     const anomalyRows = await persistAnomalies(event, detections);
-    const features = profiles[0]?.featureSnapshot ?? {};
     let prediction: any = null;
     let modelInferenceError: string | null = null;
     try {
-      prediction = await runFraudModelInference(event, features);
+      prediction = await runFraudModelInference(event);
     } catch (modelError) {
       // Statistical monitoring must continue if the optional ML service is down.
       modelInferenceError = modelError instanceof Error ? modelError.message : String(modelError);
@@ -56,18 +55,6 @@ export const processMonitoringEvent = async (eventId: string) => {
           evidence: { detectionType: anomaly.detectionType, algorithmVersion: anomaly.algorithmVersion },
         }));
       }
-    }
-    if (prediction && Number(prediction.fraudProbability) >= Number(process.env.FRAUD_ALERT_THRESHOLD ?? 0.85)) {
-      alerts.push(await createFraudAlert({
-        dedupeKey: `ml:${event.id}:${prediction.modelName}:${prediction.modelVersion}`,
-        source: "ML_MODEL", severity: Number(prediction.fraudProbability) >= 0.97 ? "CRITICAL" : "HIGH",
-        title: "Automated fraud model flagged activity",
-        description: "Automated monitoring identified activity requiring analyst review.",
-        monitoringEventId: event.id, transactionId: event.transactionId ?? undefined,
-        accountId: event.accountId ?? undefined, userId: event.userId ?? undefined,
-        riskScore: Math.round(Number(prediction.fraudProbability) * 100),
-        evidence: { modelName: prediction.modelName, modelVersion: prediction.modelVersion },
-      }));
     }
     for (const alert of alerts) {
       if (tx?.sourceAccount?.userId && tx.id) {
@@ -116,6 +103,31 @@ export const processMonitoringEvent = async (eventId: string) => {
 };
 
 const MONITORING_STUCK_AFTER_MS = 10 * 60 * 1000;
+
+/** Processes events that were saved but never picked up, e.g. while Redis was down. */
+export const recoverPendingMonitoringEvents = async (batchSize = 50): Promise<number> => {
+  const cutoff = new Date(Date.now() - MONITORING_STUCK_AFTER_MS);
+  const waiting: Array<{ id: string }> = await db.monitoringEvent.findMany({
+    where: { status: "PENDING", createdAt: { lte: cutoff } },
+    orderBy: { createdAt: "asc" },
+    take: batchSize,
+    select: { id: true },
+  });
+
+  let recovered = 0;
+  for (const event of waiting) {
+    try {
+      await processMonitoringEvent(event.id);
+      recovered += 1;
+    } catch (error) {
+      console.error("[monitoring] pending event failed", {
+        eventId: event.id,
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
+    }
+  }
+  return recovered;
+};
 
 /** Re-runs events whose processor died while they were marked PROCESSING. */
 export const recoverStuckMonitoringEvents = async (batchSize = 50): Promise<number> => {

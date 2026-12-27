@@ -6,6 +6,7 @@ import crypto from "node:crypto";
 import app from "../../app";
 import { prisma } from "../../config/prisma";
 import { hashPassword } from "../../auth/utils/password";
+import { hashOtp } from "../../auth/utils/otpHash";
 
 describe("Authentication + Authorization Full Integration", () => {
   const userPassword = "StrongPassword123!";
@@ -29,6 +30,16 @@ describe("Authentication + Authorization Full Integration", () => {
     return user;
   };
 
+  // Staff sign-in has a second step; the emailed code is replaced by a known one.
+  const signInStaff = async (email: string) => {
+    const first = await request(app).post("/api/v1/auth/login").send({ email, password: userPassword });
+    expect(first.body.data).toMatchObject({ otpRequired: true });
+    expect(first.body.data.accessToken).toBeUndefined();
+    const { challengeId } = first.body.data;
+    await prisma.loginOtp.update({ where: { id: challengeId }, data: { otpHash: await hashOtp("123456") } });
+    return request(app).post("/api/v1/auth/login/verify-otp").send({ challengeId, otp: "123456" });
+  };
+
   afterEach(async () => {
     if (createdUserIds.length === 0) return;
     const userIds = [...createdUserIds];
@@ -45,10 +56,7 @@ describe("Authentication + Authorization Full Integration", () => {
     const email = createTestEmail("admin.integration");
     const user = await createActiveUser(email, "Admin User", "ADMIN");
 
-    const loginResponse = await request(app).post("/api/v1/auth/login").send({
-      email,
-      password: userPassword,
-    });
+    const loginResponse = await signInStaff(email);
     expect(loginResponse.status).toBe(200);
     expect(loginResponse.body.data.accessToken).toEqual(expect.any(String));
 
@@ -92,10 +100,7 @@ describe("Authentication + Authorization Full Integration", () => {
     const email = createTestEmail("identity.admin");
     const user = await createActiveUser(email, "Identity Admin", "ADMIN");
 
-    const loginResponse = await request(app).post("/api/v1/auth/login").send({
-      email: user.email,
-      password: userPassword,
-    });
+    const loginResponse = await signInStaff(user.email);
     expect(loginResponse.status).toBe(200);
 
     const protectedResponse = await request(app)
@@ -115,10 +120,7 @@ describe("Authentication + Authorization Full Integration", () => {
     const email = createTestEmail("identity-protection");
     const user = await createActiveUser(email, "Identity Protection User", "ADMIN");
 
-    const loginResponse = await request(app).post("/api/v1/auth/login").send({
-      email: user.email,
-      password: userPassword,
-    });
+    const loginResponse = await signInStaff(user.email);
     expect(loginResponse.status).toBe(200);
 
     const attackerId = crypto.randomUUID();
@@ -141,10 +143,7 @@ describe("Authentication + Authorization Full Integration", () => {
     const email = createTestEmail("requestid.admin");
     const user = await createActiveUser(email, "Request ID Admin", "ADMIN");
 
-    const loginResponse = await request(app).post("/api/v1/auth/login").send({
-      email: user.email,
-      password: userPassword,
-    });
+    const loginResponse = await signInStaff(user.email);
     expect(loginResponse.status).toBe(200);
 
     const protectedResponse = await request(app)

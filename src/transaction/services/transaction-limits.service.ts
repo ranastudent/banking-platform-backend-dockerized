@@ -43,6 +43,27 @@ export const toBdt = async (
   );
 };
 
+/**
+ * Express a BDT limit in another currency, for display. Ceilings round down and
+ * floors round up, so a shown value is never outside the real limit.
+ */
+export const fromBdt = async (
+  tx: Prisma.TransactionClient,
+  currencyCode: string,
+  amountBdt: Prisma.Decimal,
+  decimalPlaces: number,
+  rounding: "up" | "down" = "down",
+): Promise<Prisma.Decimal> => {
+  if (currencyCode === "BDT") return amountBdt;
+  const bdtPerUnit = await toBdt(tx, currencyCode, new Prisma.Decimal(1));
+  return amountBdt
+    .div(bdtPerUnit)
+    .toDecimalPlaces(
+      decimalPlaces,
+      rounding === "up" ? Prisma.Decimal.ROUND_UP : Prisma.Decimal.ROUND_DOWN,
+    );
+};
+
 const ensureDailyLimitNotExceeded = (
   currentTotal: Prisma.Decimal,
   requestedAmount: Prisma.Decimal,
@@ -198,5 +219,57 @@ export const assertDailyWithdrawalLimit = async (
     await toBdt(tx, args.currencyCode, args.amount, now),
     env.transactionLimits.dailyWithdrawalLimit,
     "Daily withdrawal limit (BDT equivalent)",
+  );
+};
+
+/**
+ * Per-exchange and per-day limits for customer currency exchange (BDT
+ * equivalent). The caller must already hold the customer row lock.
+ */
+export const assertCustomerFxLimits = async (
+  tx: Prisma.TransactionClient,
+  args: { userId: string; currencyCode: string; amount: Prisma.Decimal; now?: Date },
+): Promise<void> => {
+  const now = args.now ?? new Date();
+  const window = getDailyWindow(now, env.transactionLimits.timeZone);
+  const requested = await toBdt(tx, args.currencyCode, args.amount, now);
+  const maxAmount = new Prisma.Decimal(env.fx.maxAmountBdt);
+  if (requested.gt(maxAmount)) {
+    throw new AppError(
+      `One exchange cannot exceed ${maxAmount.toString()} BDT equivalent without an FX approval`,
+      409,
+      ErrorCode.TRANSACTION_LIMIT_EXCEEDED,
+    );
+  }
+
+  const accounts = await tx.account.findMany({
+    where: { userId: args.userId },
+    select: { id: true },
+  });
+  // Exchanges covered by an FX approval do not use up the everyday allowance.
+  const approved = await tx.foreignCurrencyRequest.findMany({
+    where: { userId: args.userId, usedAt: { gte: window.start, lt: window.end } },
+    select: { usedTransactionId: true },
+  });
+  const grouped = await tx.transaction.groupBy({
+    by: ["currencyCode"],
+    where: {
+      id: { notIn: approved.flatMap((row) => row.usedTransactionId ?? []) },
+      sourceAccountId: { in: accounts.map((account) => account.id) },
+      type: "FX_CONVERSION",
+      status: "COMPLETED",
+      createdAt: { gte: window.start, lt: window.end },
+    },
+    _sum: { amount: true },
+  });
+  let used = new Prisma.Decimal(0);
+  for (const row of grouped) {
+    used = used.add(await toBdt(tx, row.currencyCode, row._sum.amount ?? new Prisma.Decimal(0), now));
+  }
+  ensureDailyLimitNotExceeded(
+    used,
+    requested,
+    env.fx.dailyLimitBdt,
+    "Daily currency exchange limit (BDT equivalent)",
   );
 };

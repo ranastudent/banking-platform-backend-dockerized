@@ -2,7 +2,8 @@ import { Prisma, type PaymentProvider } from "@prisma/client";
 import { prisma } from "../../config/prisma";
 import { AppError } from "../../errors/AppError";
 import { ErrorCode } from "../../errors/errorCodes";
-import { depositConfig, getDepositPeriodStart } from "./deposit.config";
+import { depositConfig } from "./deposit.config";
+import { assertDepositAmountWithinLimits, assertDepositPeriodLimits } from "./deposit.limits.service";
 import { EXTERNAL_DEPOSIT_PROVIDERS } from "../types/deposit.types";
 
 export const validateDepositEligibility = async (input: {
@@ -17,13 +18,6 @@ export const validateDepositEligibility = async (input: {
     where: { id: input.userId }, select: { status: true },
   }))?.status ?? "")) {
     throw new AppError("Customer is not eligible to deposit", 403, ErrorCode.FORBIDDEN);
-  }
-  if (input.amount.lt(depositConfig.minimum) || input.amount.gt(depositConfig.maximum)) {
-    throw new AppError(
-      `Deposit amount must be between ${depositConfig.minimum.toString()} and ${depositConfig.maximum.toString()}`,
-      400,
-      ErrorCode.TRANSACTION_LIMIT_EXCEEDED,
-    );
   }
   if (!EXTERNAL_DEPOSIT_PROVIDERS.includes(input.provider)) {
     throw new AppError("Unsupported external deposit provider", 400, ErrorCode.BAD_REQUEST);
@@ -60,29 +54,17 @@ export const validateDepositEligibility = async (input: {
     throw new AppError(`Currency ${currency.code} supports up to ${decimalPlaces} decimal places`, 400, ErrorCode.BAD_REQUEST);
   }
 
-  const now = new Date();
-  const startDay = getDepositPeriodStart(now, "day");
-  const startMonth = getDepositPeriodStart(now, "month");
-  const excluded: Prisma.DepositRequestWhereInput = {
-    status: { notIn: ["FAILED", "EXPIRED", "CANCELLED", "REVERSED"] },
-  };
-  const [daily, monthly] = await Promise.all([
-    prisma.depositRequest.aggregate({
-      where: { userId: account.userId, currencyCode: input.currency, createdAt: { gte: startDay }, ...excluded },
-      _sum: { amount: true },
-    }),
-    prisma.depositRequest.aggregate({
-      where: { userId: account.userId, currencyCode: input.currency, createdAt: { gte: startMonth }, ...excluded },
-      _sum: { amount: true },
-    }),
-  ]);
-  const dailyTotal = daily._sum.amount ?? new Prisma.Decimal(0);
-  const monthlyTotal = monthly._sum.amount ?? new Prisma.Decimal(0);
-  if (dailyTotal.add(input.amount).gt(depositConfig.dailyLimit)) {
-    throw new AppError("Daily deposit limit exceeded", 409, ErrorCode.TRANSACTION_LIMIT_EXCEEDED);
-  }
-  if (monthlyTotal.add(input.amount).gt(depositConfig.monthlyLimit)) {
-    throw new AppError("Monthly deposit limit exceeded", 409, ErrorCode.TRANSACTION_LIMIT_EXCEEDED);
-  }
+  await assertDepositAmountWithinLimits(
+    prisma,
+    input.amount,
+    currency.code,
+    depositConfig.maximum,
+    `Deposit amount must be between ${depositConfig.minimum.toString()} and ${depositConfig.maximum.toString()} BDT equivalent`,
+  );
+  await assertDepositPeriodLimits(prisma, {
+    userId: account.userId,
+    amount: input.amount,
+    currencyCode: currency.code,
+  });
   return { account, currency };
 };

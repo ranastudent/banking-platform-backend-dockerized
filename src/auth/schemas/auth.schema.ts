@@ -42,3 +42,10 @@ export const loginSchema = z.object({
 export type RegisterInput = z.infer<typeof registerSchema>;
 
 export type LoginInput = z.infer<typeof loginSchema>;
+
+export const verifyLoginOtpSchema = z.object({
+  challengeId: z.string().uuid("Invalid sign-in request"),
+  otp: z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit code"),
+}).strict();
+
+export type VerifyLoginOtpInput = z.infer<typeof verifyLoginOtpSchema>;

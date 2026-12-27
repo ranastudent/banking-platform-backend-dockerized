@@ -1,16 +1,20 @@
 import { Router } from "express";
 import { authenticate } from "../../middleware/authenticate";
 import { authorize } from "../../middleware/authorize";
-import { listAlerts, updateAlert, createCase, listCases, addCaseNote, addCaseEvidence, assignCase, updateCase, dashboard } from "../controllers/fraud.controller";
+import { listAlerts, updateAlert, createCase, listCases, addCaseNote, addCaseEvidence, assignCase, updateCase, dashboard, getCase, assignees } from "../controllers/fraud.controller";
 const router = Router();
-router.use(authenticate, authorize("ADMIN", "RISK_ANALYST"));
+// Admins and auditors read; only a risk analyst investigates.
+router.use(authenticate, authorize("ADMIN", "RISK_ANALYST", "AUDITOR"));
+const investigate = authorize("RISK_ANALYST");
 router.get("/alerts", listAlerts);
-router.patch("/alerts/:alertId", updateAlert);
-router.post("/alerts/:alertId/cases", createCase);
+router.patch("/alerts/:alertId", investigate, updateAlert);
+router.post("/alerts/:alertId/cases", investigate, createCase);
 router.get("/cases", listCases);
-router.post("/cases/:caseId/notes", addCaseNote);
-router.post("/cases/:caseId/evidence", addCaseEvidence);
-router.post("/cases/:caseId/assignments", assignCase);
-router.patch("/cases/:caseId", updateCase);
+router.get("/cases/:caseId", getCase);
+router.get("/assignees", authorize("ADMIN", "RISK_ANALYST"), assignees);
+router.post("/cases/:caseId/notes", investigate, addCaseNote);
+router.post("/cases/:caseId/evidence", investigate, addCaseEvidence);
+router.post("/cases/:caseId/assignments", investigate, assignCase);
+router.patch("/cases/:caseId", investigate, updateCase);
 router.get("/dashboard", dashboard);
 export default router;

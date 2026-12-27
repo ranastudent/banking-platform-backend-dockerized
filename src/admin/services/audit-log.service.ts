@@ -1,6 +1,7 @@
 import { prisma } from "../../config/prisma";
 import { AppError } from "../../errors/AppError";
 import { ErrorCode } from "../../errors/errorCodes";
+import { auditLogWhere, toCsv, type AuditLogFilters } from "./audit-log.filters";
 
 const SAFE_AUDIT_LOG_SELECT = {
   id: true,
@@ -30,11 +31,14 @@ const SAFE_AUDIT_LOG_SELECT = {
 export const getAdminAuditLogs = async (
   page: number,
   limit: number,
+  filters: AuditLogFilters = {},
 ) => {
+  const where = auditLogWhere(filters);
   const skip = (page - 1) * limit;
 
   const [auditLogs, total] = await prisma.$transaction([
     prisma.auditLog.findMany({
+      where,
       skip,
       take: limit,
       orderBy: {
@@ -43,7 +47,7 @@ export const getAdminAuditLogs = async (
       select: SAFE_AUDIT_LOG_SELECT,
     }),
 
-    prisma.auditLog.count(),
+    prisma.auditLog.count({ where }),
   ]);
 
   return {
@@ -76,4 +80,20 @@ export const getAdminAuditLogById = async (
   }
 
   return auditLog;
+};
+
+export const EXPORT_LIMIT = 5000;
+
+export const exportAdminAuditLogs = async (filters: AuditLogFilters = {}) => {
+  const logs = await prisma.auditLog.findMany({
+    where: auditLogWhere(filters), orderBy: { createdAt: "desc" }, take: EXPORT_LIMIT, select: SAFE_AUDIT_LOG_SELECT,
+  });
+  const csv = toCsv([
+    ["Time", "Actor name", "Actor email", "Actor role", "Action", "Entity", "Entity ID", "Description", "Success", "IP address", "Details"],
+    ...logs.map((log) => [
+      log.createdAt.toISOString(), log.user?.name, log.user?.email, log.user?.role, log.action, log.entityType,
+      log.entityId, log.description, log.success, log.ipAddress, log.metadata,
+    ]),
+  ]);
+  return { csv, count: logs.length };
 };

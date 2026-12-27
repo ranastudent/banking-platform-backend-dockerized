@@ -400,6 +400,14 @@ export const env = {
       max:
         Number(process.env.AUTH_RATE_LIMIT_MAX) ||
         10,
+
+      loginIpMax:
+        Number(process.env.LOGIN_IP_RATE_LIMIT_MAX) ||
+        50,
+
+      sessionMax:
+        Number(process.env.SESSION_RATE_LIMIT_MAX) ||
+        60,
     },
 
     otp: {
@@ -465,17 +473,68 @@ export const env = {
   // WITHDRAWAL
   // ==========================================
 
+  // Customer currency exchange limits, both measured in BDT.
+  fx: {
+    maxAmountBdt: parsePositiveDecimalString(
+      process.env.FX_MAX_AMOUNT_BDT,
+      "100000.00",
+      "FX_MAX_AMOUNT_BDT",
+    ),
+    dailyLimitBdt: parsePositiveDecimalString(
+      process.env.FX_DAILY_LIMIT_BDT,
+      "200000.00",
+      "FX_DAILY_LIMIT_BDT",
+    ),
+    // An FX approval at or above this value can only be given by a super admin.
+    superApprovalBdt: parsePositiveDecimalString(
+      process.env.FX_SUPER_APPROVAL_BDT,
+      "500000.00",
+      "FX_SUPER_APPROVAL_BDT",
+    ),
+    approvalValidHours: Number(parsePositiveDecimalString(
+      process.env.FX_APPROVAL_VALID_HOURS,
+      "72",
+      "FX_APPROVAL_VALID_HOURS",
+    )),
+  },
+
   withdrawal: {
     maxAmount: parsePositiveDecimalString(
       process.env.WITHDRAWAL_MAX_AMOUNT,
       "50000.00",
       "WITHDRAWAL_MAX_AMOUNT",
     ),
+    // A withdrawal at or above this amount (in BDT) is decided by a super admin.
+    // Without its own value it follows the risk review limit.
+    superAdminMinBdt: parsePositiveDecimalString(
+      process.env.WITHDRAWAL_SUPER_ADMIN_MIN_BDT || process.env.RISK_SUPER_ADMIN_MIN_BDT,
+      "500000.00",
+      "WITHDRAWAL_SUPER_ADMIN_MIN_BDT",
+    ),
   },
 
   // ==========================================
   // PHASE 27 — TRANSACTION LIMITS
   // ==========================================
+
+  monitoring: {
+    // How often the worker looks for transactions that have no event yet.
+    sweepSeconds: Number(parsePositiveDecimalString(process.env.MONITORING_SWEEP_SECONDS, "30", "MONITORING_SWEEP_SECONDS")),
+    // How far back the sweep looks, so a stopped worker can catch up.
+    lookbackHours: Number(parsePositiveDecimalString(process.env.MONITORING_SWEEP_LOOKBACK_HOURS, "72", "MONITORING_SWEEP_LOOKBACK_HOURS")),
+    // Leaves the faster outbox path time to record a new transfer first.
+    settleSeconds: 15,
+  },
+
+  riskReview: {
+    // A held transfer at or above this amount (in BDT) needs a super admin.
+    superAdminMinBdt: parsePositiveDecimalString(process.env.RISK_SUPER_ADMIN_MIN_BDT, "500000.00", "RISK_SUPER_ADMIN_MIN_BDT"),
+  },
+
+  riskAnalyst: {
+    // A held transfer at or above this amount (in BDT) needs an admin.
+    maxDecisionBdt: parsePositiveDecimalString(process.env.RISK_ANALYST_MAX_DECISION_BDT, "100000.00", "RISK_ANALYST_MAX_DECISION_BDT"),
+  },
 
   transactionLimits: {
     timeZone: parseTimeZone(

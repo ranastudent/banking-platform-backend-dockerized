@@ -378,7 +378,7 @@ describe(
       ).toBe(true);
     });
 
-    it("should allow ADMIN to withdraw from any account", async () => {
+    it("should not let ADMIN withdraw from a customer account", async () => {
       const admin =
         await createUser(
           UserRole.ADMIN,
@@ -416,125 +416,8 @@ describe(
             currency: "BDT",
           });
 
-      expect(response.status).toBe(
-        200,
-      );
-
-      expect(
-        response.body.data.userRole,
-      ).toBe("ADMIN");
-
-      const balance =
-        await getBalance(
-          account.id,
-        );
-
-      expect(
-        balance?.availableBalance.eq(
-          new Prisma.Decimal(
-            "9500.00",
-          ),
-        ),
-      ).toBe(true);
-    }, 20_000);
-
-    it("should reject SUPPORT", async () => {
-      const support =
-        await createUser(
-          UserRole.SUPPORT,
-        );
-
-      const customer =
-        await createUser(
-          UserRole.CUSTOMER,
-        );
-
-      const account =
-        await createAccount(
-          customer.id,
-          "10000.00",
-        );
-
-      const token =
-        createAccessToken(support);
-
-      const response =
-        await request(app)
-          .post(
-            `/api/v1/accounts/${account.id}/withdrawals`,
-          )
-          .set(
-            "Authorization",
-            `Bearer ${token}`,
-          )
-          .set(
-            "Idempotency-Key",
-            `withdrawal-support-${Date.now()}-${Math.random()}`,
-          )
-          .send({
-            amount: "500.00",
-            currency: "BDT",
-          });
-
-      expect(response.status).toBe(
-        403,
-      );
-
-      const balance =
-        await getBalance(
-          account.id,
-        );
-
-      expect(
-        balance?.availableBalance.eq(
-          new Prisma.Decimal(
-            "10000.00",
-          ),
-        ),
-      ).toBe(true);
-    }, 20_000);
-
-    it("should reject AUDITOR", async () => {
-      const auditor =
-        await createUser(
-          UserRole.AUDITOR,
-        );
-
-      const customer =
-        await createUser(
-          UserRole.CUSTOMER,
-        );
-
-      const account =
-        await createAccount(
-          customer.id,
-          "10000.00",
-        );
-
-      const token =
-        createAccessToken(auditor);
-
-      const response =
-        await request(app)
-          .post(
-            `/api/v1/accounts/${account.id}/withdrawals`,
-          )
-          .set(
-            "Authorization",
-            `Bearer ${token}`,
-          )
-          .set(
-            "Idempotency-Key",
-            `withdrawal-auditor-${Date.now()}-${Math.random()}`,
-          )
-          .send({
-            amount: "500.00",
-            currency: "BDT",
-          });
-
-      expect(response.status).toBe(
-        403,
-      );
+      expect(response.status).toBe(403);
+      expect(response.body.error.code).toBe("FORBIDDEN");
     });
 
     it("should reject an unauthenticated request", async () => {

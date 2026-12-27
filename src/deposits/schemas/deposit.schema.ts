@@ -36,3 +36,8 @@ export const adminReconcileSchema = z.object({
 export type DepositQuoteInput = z.infer<typeof depositQuoteSchema>;
 export type CreateDepositInput = z.infer<typeof createDepositSchema>;
 export type DemoFundingInput = z.infer<typeof demoFundingSchema>;
+
+export const adminDepositReviewSchema = z.object({
+  decision: z.enum(["CREDIT", "REJECT"]),
+  reason: z.string().trim().min(5, "Reason must contain at least 5 characters").max(300),
+}).strict();

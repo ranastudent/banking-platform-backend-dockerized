@@ -4,8 +4,10 @@ import { AppError } from "../../errors/AppError";
 import { ErrorCode } from "../../errors/errorCodes";
 import { writeAuditLog } from "../../audit/audit.service";
 import { assertCustomerActive } from "../../utils/assertCustomerActive";
+import { env } from "../../config/env";
+import { assertAmountAuthority, withAmountAuthority } from "./amount-authority";
 
-export const listDailyLimitTransferApprovals = async (page = 1, limit = 20) => {
+export const listDailyLimitTransferApprovals = async (page = 1, limit = 20, adminUserId?: string) => {
   const ids = await prisma.$queryRaw<Array<{ id: string }>>`
     SELECT id FROM transactions
     WHERE type = 'INTERNAL_TRANSFER' AND status = 'PENDING'
@@ -27,7 +29,11 @@ export const listDailyLimitTransferApprovals = async (page = 1, limit = 20) => {
     orderBy: { createdAt: "asc" },
   });
   const total = Number(totalRows[0]?.count ?? 0n);
-  return { transactions, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+  return {
+    transactions: adminUserId
+      ? await withAmountAuthority(prisma, adminUserId, transactions, env.riskReview.superAdminMinBdt)
+      : transactions,
+    pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
 };
 
 export const decideDailyLimitTransfer = async (
@@ -66,6 +72,8 @@ export const decideDailyLimitTransfer = async (
   if (transaction.sourceAccount.userId === adminId) {
     throw new AppError("An admin cannot approve or reject their own transfer", 403, ErrorCode.FORBIDDEN);
   }
+
+  await assertAmountAuthority(tx, adminId, transaction, env.riskReview.superAdminMinBdt);
 
   // Lock both rows BEFORE reading them, so the ledger records the real
   // before/after amounts. Same lock order as a normal transfer (account_id).

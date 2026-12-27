@@ -6,6 +6,7 @@ import {
   getAdminCurrencyByCode,
   getAdminCurrencies,
 } from "../services/currency.service";
+import { requestCurrencyDisable } from "../services/change-request.service";
 
 export const getCurrencies = async (
   req: Request,
@@ -136,6 +137,12 @@ export const changeCurrencyStatus = async (
 
   const ipAddress = req.ip;
   const userAgent = req.get("user-agent");
+
+  // Turning a currency off affects every customer, so a second admin approves it.
+  if (!isActive) {
+    res.status(202).json({ success: true, data: await requestCurrencyDisable(code, req.user.id), requestId: req.requestId });
+    return;
+  }
 
   const currency = await changeAdminCurrencyStatus(
     code,

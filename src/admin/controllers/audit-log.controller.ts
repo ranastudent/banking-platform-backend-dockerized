@@ -4,7 +4,31 @@ import { ErrorCode } from "../../errors/errorCodes";
 import {
   getAdminAuditLogById,
   getAdminAuditLogs,
+  exportAdminAuditLogs,
 } from "../services/audit-log.service";
+import { auditLogFilterSchema } from "../services/audit-log.filters";
+import { writeAuditLog } from "../../audit/audit.service";
+
+const parseFilters = (req: Request) => {
+  // Empty query values mean "no filter".
+  const given = Object.fromEntries(Object.entries(req.query).filter(([, value]) => value !== ""));
+  const parsed = auditLogFilterSchema.safeParse(given);
+  if (!parsed.success) throw new AppError("Invalid audit log filter", 400, ErrorCode.BAD_REQUEST);
+  return parsed.data;
+};
+
+export const exportAuditLogs = async (req: Request, res: Response): Promise<void> => {
+  const filters = parseFilters(req);
+  const { csv, count } = await exportAdminAuditLogs(filters);
+  await writeAuditLog({
+    userId: req.user!.id, action: "AUDIT_LOG_EXPORTED", resource: "AUDIT_LOG",
+    description: `Exported ${count} audit log rows.`, metadata: { count, filters },
+    ipAddress: req.ip, userAgent: req.get("user-agent"), requestId: req.requestId,
+  });
+  res.setHeader("content-type", "text/csv; charset=utf-8");
+  res.setHeader("content-disposition", 'attachment; filename="audit-log.csv"');
+  res.status(200).send("\uFEFF" + csv);
+};
 
 export const getAuditLogs = async (
   req: Request,
@@ -39,7 +63,7 @@ export const getAuditLogs = async (
     );
   }
 
-  const result = await getAdminAuditLogs(page, limit);
+  const result = await getAdminAuditLogs(page, limit, parseFilters(req));
 
   res.status(200).json({
     success: true,

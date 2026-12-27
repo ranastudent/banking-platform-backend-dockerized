@@ -2,6 +2,9 @@ import { prisma } from "../../config/prisma";
 import { AppError } from "../../errors/AppError";
 import { ErrorCode } from "../../errors/errorCodes";
 import { Prisma } from "@prisma/client";
+import { env } from "../../config/env";
+import { effectiveFxStatus, needsSuperAdmin } from "../../transaction/services/fx-approval.rules";
+import { toBdt } from "../../transaction/services/transaction-limits.service";
 import type { ApprovalDecisionInput } from "../schemas/approval.schema";
 
 const SAFE_FX_APPROVAL_REQUEST_SELECT = {
@@ -18,6 +21,10 @@ const SAFE_FX_APPROVAL_REQUEST_SELECT = {
   reviewedAt: true,
   reviewNotes: true,
   expiresAt: true,
+  sourceCurrency: true,
+  bdtEquivalent: true,
+  customerResponse: true,
+  usedAt: true,
   createdAt: true,
   updatedAt: true,
 
@@ -73,34 +80,59 @@ const SAFE_FX_APPROVAL_REQUEST_SELECT = {
   },
 } as const;
 
+export const FX_REQUEST_FILTERS = [
+  "PENDING", "NEEDS_MORE_INFORMATION", "APPROVED", "REJECTED", "USED", "EXPIRED", "CANCELLED", "ALL",
+] as const;
+export type FxRequestFilter = (typeof FX_REQUEST_FILTERS)[number];
+
+const filterWhere = (filter: FxRequestFilter, now: Date): Prisma.ForeignCurrencyRequestWhereInput => {
+  if (filter === "ALL") return {};
+  const current = { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] };
+  if (filter === "PENDING" || filter === "APPROVED") return { status: filter, ...current };
+  if (filter === "EXPIRED") {
+    return { OR: [{ status: "EXPIRED" }, { status: { in: ["PENDING", "APPROVED"] }, expiresAt: { lte: now } }] };
+  }
+  return { status: filter };
+};
+
 export const getAdminApprovalRequests = async (
   page: number,
   limit: number,
+  status: FxRequestFilter = "PENDING",
+  viewerId?: string,
 ) => {
   const skip = (page - 1) * limit;
+  const where = filterWhere(status, new Date());
 
   const [requests, total] = await prisma.$transaction([
     prisma.foreignCurrencyRequest.findMany({
-      where: {
-        status: "PENDING",
-      },
+      where,
       skip,
       take: limit,
-      orderBy: {
-        createdAt: "asc",
-      },
+      // The queue is worked oldest first; history reads newest first.
+      orderBy: { createdAt: status === "PENDING" ? "asc" : "desc" },
       select: SAFE_FX_APPROVAL_REQUEST_SELECT,
     }),
-
-    prisma.foreignCurrencyRequest.count({
-      where: {
-        status: "PENDING",
-      },
-    }),
+    prisma.foreignCurrencyRequest.count({ where }),
   ]);
+  const viewer = viewerId
+    ? await prisma.user.findUnique({ where: { id: viewerId }, select: { id: true, role: true, isSuperAdmin: true } })
+    : null;
 
   return {
-    requests,
+    requests: requests.map((request) => {
+      const requiresSuperAdmin = needsSuperAdmin(request.bdtEquivalent);
+      const effective = effectiveFxStatus(request);
+      return {
+        ...request,
+        status: effective,
+        requiresSuperAdmin,
+        canDecide: effective === "PENDING" && viewer?.role === "ADMIN" && viewer.id !== request.userId,
+        canApprove:
+          effective === "PENDING" && viewer?.role === "ADMIN" && viewer.id !== request.userId &&
+          (!requiresSuperAdmin || viewer.isSuperAdmin),
+      };
+    }),
     pagination: {
       page,
       limit,
@@ -138,7 +170,7 @@ export const decideAdminApprovalRequest = async (
   ipAddress?: string,
   userAgent?: string,
 ) => {
-  return prisma.$transaction(async (tx) => {
+  const outcome = await prisma.$transaction(async (tx) => {
     const requests = await tx.$queryRaw<
       Array<{
         id: string;
@@ -152,7 +184,11 @@ export const decideAdminApprovalRequest = async (
           | "REJECTED"
           | "NEEDS_MORE_INFORMATION"
           | "EXPIRED"
-          | "CANCELLED";
+          | "CANCELLED"
+          | "USED";
+        source_currency: string | null;
+        bdt_equivalent: Prisma.Decimal | null;
+        expires_at: Date | null;
       }>
     >`
       SELECT
@@ -161,9 +197,12 @@ export const decideAdminApprovalRequest = async (
         account_id,
         requested_currency,
         requested_amount,
-        status
+        status,
+        source_currency,
+        bdt_equivalent,
+        expires_at
       FROM foreign_currency_requests
-      WHERE id = ${requestId}
+      WHERE id = ${requestId}::uuid
       FOR UPDATE
     `;
 
@@ -185,6 +224,47 @@ export const decideAdminApprovalRequest = async (
       );
     }
 
+    if (effectiveFxStatus({ status: requestData.status, expiresAt: requestData.expires_at }) === "EXPIRED") {
+      await tx.foreignCurrencyRequest.update({ where: { id: requestId }, data: { status: "EXPIRED" } });
+      return { expired: true as const };
+    }
+
+    if (requestData.user_id === adminUserId) {
+      throw new AppError("You cannot decide your own FX request", 403, ErrorCode.FORBIDDEN);
+    }
+
+    if (input.decision === "APPROVED") {
+      // The customer's situation may have changed since the request was made.
+      const [customer, account, currencies] = await Promise.all([
+        tx.user.findUnique({ where: { id: requestData.user_id }, select: { status: true } }),
+        tx.account.findUnique({ where: { id: requestData.account_id }, select: { status: true } }),
+        tx.currency.findMany({
+          where: { code: { in: [requestData.requested_currency, requestData.source_currency ?? requestData.requested_currency] } },
+          select: { isActive: true },
+        }),
+      ]);
+      if (customer?.status !== "ACTIVE") throw new AppError("The customer is not active", 409, ErrorCode.CONFLICT);
+      if (account?.status !== "ACTIVE") throw new AppError("The account is not active", 409, ErrorCode.CONFLICT);
+      if (currencies.some((currency) => !currency.isActive)) {
+        throw new AppError("A currency in this request is no longer active", 409, ErrorCode.CONFLICT);
+      }
+
+      // Judged on the higher of the value when requested and the value today.
+      let value = requestData.bdt_equivalent;
+      try {
+        const today = await toBdt(tx, requestData.requested_currency, requestData.requested_amount);
+        if (!value || today.gt(value)) value = today;
+      } catch (error) {
+        if (!(error instanceof AppError)) throw error;
+      }
+      if (needsSuperAdmin(value)) {
+        const reviewer = await tx.user.findUnique({ where: { id: adminUserId }, select: { isSuperAdmin: true } });
+        if (!reviewer?.isSuperAdmin) {
+          throw new AppError("Only a super admin can approve an amount this large", 403, ErrorCode.FORBIDDEN);
+        }
+      }
+    }
+
     const nextStatus =
       input.decision === "APPROVED"
         ? "APPROVED"
@@ -202,6 +282,9 @@ export const decideAdminApprovalRequest = async (
           reviewedBy: adminUserId,
           reviewedAt: new Date(),
           reviewNotes: input.comment,
+          ...(input.decision === "APPROVED"
+            ? { expiresAt: new Date(Date.now() + env.fx.approvalValidHours * 3_600_000) }
+            : {}),
         },
         select: {
           id: true,
@@ -252,6 +335,29 @@ export const decideAdminApprovalRequest = async (
       },
     });
 
+    await tx.outboxEvent.create({
+      data: {
+        eventType: "NOTIFICATION_REQUESTED",
+        payload: {
+          userId: requestData.user_id,
+          notificationType: "FX_APPROVAL",
+          title:
+            input.decision === "APPROVED" ? "FX request approved"
+              : input.decision === "REJECTED" ? "FX request rejected"
+                : "More information needed for your FX request",
+          message:
+            `Your request for ${requestData.requested_amount.toString()} ${requestData.requested_currency}: ${input.comment}` +
+            (input.decision === "APPROVED" ? ` Use it within ${env.fx.approvalValidHours} hours.` : ""),
+          metadata: { fxRequestId: requestId },
+        },
+      },
+    });
+
     return updatedRequest;
   });
+
+  if ("expired" in outcome) {
+    throw new AppError("This FX request has expired", 409, ErrorCode.CONFLICT);
+  }
+  return outcome;
 };

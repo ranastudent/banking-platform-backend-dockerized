@@ -52,6 +52,7 @@ const roleAccounts = [
     email: requiredValue("DEFAULT_ADMIN_EMAIL").toLowerCase(),
     password: requiredValue("DEFAULT_ADMIN_PASSWORD"),
     role: "ADMIN" as const,
+    isSuperAdmin: true,
   },
   {
     name: "Default Support Agent",
@@ -67,12 +68,44 @@ const roleAccounts = [
   },
 ] as const;
 
+// Optional second admin: reserve adjustments need a different admin to approve.
+const secondAdminEmail = process.env.SECOND_ADMIN_EMAIL?.trim().toLowerCase();
+const secondAdminAccounts = secondAdminEmail
+  ? [{
+      name: "Second Administrator",
+      email: secondAdminEmail,
+      password: requiredValue("SECOND_ADMIN_PASSWORD"),
+      role: "ADMIN" as const,
+    }]
+  : [];
+// Optional risk analyst: investigates fraud alerts and cases in a separate portal.
+const analystEmail = process.env.RISK_ANALYST_EMAIL?.trim().toLowerCase();
+const analystAccounts = analystEmail
+  ? [{
+      name: "Risk Analyst",
+      email: analystEmail,
+      password: requiredValue("RISK_ANALYST_PASSWORD"),
+      role: "RISK_ANALYST" as const,
+    }]
+  : [];
+const seedAccounts = [...roleAccounts, ...secondAdminAccounts, ...analystAccounts];
+
 const currencies = [
   { code: "BDT", name: "Bangladeshi Taka", symbol: "৳", decimalPlaces: 2 },
   { code: "USD", name: "United States Dollar", symbol: "$", decimalPlaces: 2 },
   { code: "EUR", name: "Euro", symbol: "€", decimalPlaces: 2 },
   { code: "GBP", name: "British Pound", symbol: "£", decimalPlaces: 2 },
   { code: "JPY", name: "Japanese Yen", symbol: "¥", decimalPlaces: 0 },
+] as const;
+
+// Sample rates for development and demo only, not market prices. Without a rate
+// to BDT, foreign-currency withdrawals, transfers and exchanges are refused,
+// because their limits are measured in BDT.
+const demoBdtRates = [
+  { baseCurrency: "USD", rate: "120.00" },
+  { baseCurrency: "EUR", rate: "130.00" },
+  { baseCurrency: "GBP", rate: "150.00" },
+  { baseCurrency: "JPY", rate: "0.80" },
 ] as const;
 
 const prisma = new PrismaClient({
@@ -82,7 +115,7 @@ const prisma = new PrismaClient({
 async function main(): Promise<void> {
   assertDevelopmentDatabase();
 
-  for (const account of roleAccounts) {
+  for (const account of seedAccounts) {
     if (account.password.length < 12) {
       throw new Error(`${account.role} password must contain at least 12 characters.`);
     }
@@ -94,7 +127,7 @@ async function main(): Promise<void> {
   // interactive transaction so hashing does not consume Prisma's transaction
   // timeout window.
   const preparedAccounts = await Promise.all(
-    roleAccounts.map(async (account) => ({
+    seedAccounts.map(async (account) => ({
       ...account,
       passwordHash: await bcrypt.hash(account.password, 12),
     })),
@@ -163,6 +196,36 @@ async function main(): Promise<void> {
         }
       }
 
+      for (const { baseCurrency, rate } of demoBdtRates) {
+        const pair = { baseCurrency, quoteCurrency: "BDT" };
+        // A rate that an admin has set is never replaced.
+        const active = await tx.exchangeRate.findFirst({
+          where: {
+            ...pair,
+            status: "ACTIVE",
+            effectiveFrom: { lte: new Date() },
+            OR: [{ effectiveTo: null }, { effectiveTo: { gt: new Date() } }],
+          },
+          select: { id: true },
+        });
+        if (active) continue;
+
+        const latest = await tx.exchangeRate.aggregate({ where: pair, _max: { version: true } });
+        await tx.exchangeRate.create({
+          data: {
+            ...pair,
+            rate,
+            buyRate: rate,
+            sellRate: rate,
+            source: "DEMO_SEED",
+            status: "ACTIVE",
+            version: (latest._max.version ?? 0) + 1,
+            effectiveFrom: new Date(),
+          },
+        });
+        console.log(`Added sample exchange rate: 1 ${baseCurrency} = ${rate} BDT`);
+      }
+
       for (const account of preparedAccounts) {
         await tx.user.upsert({
           where: { email: account.email },
@@ -170,6 +233,7 @@ async function main(): Promise<void> {
             name: account.name,
             passwordHash: account.passwordHash,
             role: account.role,
+            isSuperAdmin: "isSuperAdmin" in account,
             status: "ACTIVE",
             emailVerifiedAt: new Date(),
           },
@@ -178,6 +242,7 @@ async function main(): Promise<void> {
             email: account.email,
             passwordHash: account.passwordHash,
             role: account.role,
+            isSuperAdmin: "isSuperAdmin" in account,
             status: "ACTIVE",
             emailVerifiedAt: new Date(),
           },

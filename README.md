@@ -126,6 +126,23 @@ npx tsx src/jobs/worker.ts   # in a second terminal
 
 For this mode, create a `.env` with the same variables, using `localhost:5433` for PostgreSQL, `localhost:6381` for Redis and `localhost` for SMTP.
 
+## Setting up a new server
+
+The development seed does not run in production. After applying the migrations, run this once, with `DEFAULT_ADMIN_EMAIL` and `DEFAULT_ADMIN_PASSWORD` set:
+
+```bash
+npx prisma migrate deploy
+npm run bootstrap:admin        # in the Docker image as well
+```
+
+It creates the five supported currencies, their empty reserves and one Super Admin. Running it again changes no existing account. Then:
+
+1. Sign in as the Super Admin. Sign-in codes are sent by email, so SMTP must already work.
+2. In Staff Management, create a second admin and the other staff. Each sets a password with "Forgot password".
+3. Add exchange rates. Changes that need approval are confirmed by the second admin.
+
+Production requires HTTPS origins in `CORS_ORIGINS` and never enables the mock payment provider. For test money on a demo server, use `PAYMENT_PROVIDER_MODE=sandbox` with Stripe test keys.
+
 ## Configuration
 
 Common optional settings. See `src/config/env.ts` for validation and defaults.

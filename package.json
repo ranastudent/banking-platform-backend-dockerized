@@ -9,8 +9,9 @@
   },
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "build": "prisma generate && tsc -p tsconfig.json",
+    "build": "prisma generate && tsc -p tsconfig.json && node fix-esm-imports.mjs",
     "start": "node dist/server.js",
+    "bootstrap:admin": "node dist/scripts/bootstrap-admin.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest",
     "test:run": "vitest run",

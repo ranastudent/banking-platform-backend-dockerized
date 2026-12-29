@@ -232,6 +232,30 @@ describe("QA round: model scores in the demo and on review cards", () => {
     await prisma.fraudModelRegistry.update({ where: { id: model.id }, data: { status: "DISABLED" } });
   }, 60_000);
 
+  it("registers the demo model on the first keep-warm ping that gets an answer", async () => {
+    vi.stubEnv("DEMO_MODE", "true");
+    await prisma.fraudModelRegistry.updateMany({ where: { status: "DEPLOYED" }, data: { status: "DISABLED" } });
+    const info = { modelName: `demo-late-${id()}`, modelVersion: "1", featureSchemaVersion: "v1", artifactChecksum: CHECKSUM, reviewThreshold: 0.02, declineThreshold: 0.66 };
+    vi.stubEnv("FRAUD_MODEL_INFERENCE_URL", "http://ml.test/predict");
+    let up = false;
+    globalThis.fetch = (async (input: any) => {
+      if (!up) return new Response("restarting", { status: 502 });
+      if (String(input).endsWith("/health")) return Response.json({ status: "ok" });
+      if (String(input).endsWith("/model-info")) return Response.json(info);
+      return Response.json(answer(0.01, { modelName: info.modelName }));
+    }) as typeof fetch;
+    const { keepWarmTick } = await import("../../monitoring/services/ml-keep-warm");
+
+    expect(await keepWarmTick()).toBe(false);
+    expect(await prisma.fraudModelRegistry.count({ where: { name: info.modelName } })).toBe(0);
+
+    up = true;
+    expect(await keepWarmTick()).toBe(true);
+    const model = await prisma.fraudModelRegistry.findFirstOrThrow({ where: { name: info.modelName } });
+    expect(model.status).toBe("DEPLOYED");
+    await prisma.fraudModelRegistry.update({ where: { id: model.id }, data: { status: "DISABLED" } });
+  }, 60_000);
+
   it("shows the model's score next to the rules on a held transfer", async () => {
     const model = await deployModel();
     serve(model, 0.97);

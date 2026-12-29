@@ -6,6 +6,7 @@ import { AppError } from "../errors/AppError";
 import { ErrorCode } from "../errors/errorCodes";
 import { DEMO_ACCOUNTS, isDemoMode } from "./demo.config";
 import { seedDemo } from "./demo.seed";
+import { ensureDemoFraudModelInBackground } from "./demo.fraud-model";
 
 /**
  * Puts the public demo back to its sample state. It EMPTIES THE DATABASE, keeping
@@ -58,7 +59,11 @@ const rebuild = async () => {
 export const resetDemo = (): Promise<void> => {
   if (!isDemoResetEnabled()) return Promise.reject(new Error("Demo reset is not enabled"));
   running ??= rebuild()
-    .then(() => { changedAt = null; })
+    .then(() => {
+      changedAt = null;
+      // The reset emptied the model record; the scoring service may need a minute to wake.
+      ensureDemoFraudModelInBackground();
+    })
     .finally(() => { running = null; });
   return running;
 };

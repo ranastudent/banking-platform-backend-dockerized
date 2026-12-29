@@ -11,6 +11,11 @@ const run = async () => {
   if (isDemoResetEnabled()) await resetDemo();
   else await (await import("../demo/demo.seed")).seedDemo();
   console.log("Demo accounts are ready.");
+  // Optional: the app works the same without the fraud scoring service.
+  const { ensureDemoFraudModel } = await import("../demo/demo.fraud-model");
+  await ensureDemoFraudModel()
+    .then((added) => console.log(added ? "Fraud model registered (shadow mode)." : "Fraud model: nothing to register."))
+    .catch((error: unknown) => console.error("Fraud model was not registered:", error instanceof Error ? error.message : error));
 };
 
 run()

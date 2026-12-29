@@ -7,6 +7,7 @@ import { ensureRedisConnected, redis } from "../../config/redis";
 import { DEMO_ACCOUNTS, demoPassword, isBlockedForDemo } from "../../demo/demo.config";
 import { seedDemo } from "../../demo/demo.seed";
 import { resetDemo, resetIfIdle } from "../../demo/demo.reset";
+import { ensureDemoFraudModel } from "../../demo/demo.fraud-model";
 import { isMockPaymentSimulatorEnabled } from "../../config/simulator";
 
 const emails = DEMO_ACCOUNTS.map((a) => a.email);
@@ -108,6 +109,26 @@ describe("demo mode", () => {
       .set("Authorization", `Bearer ${token}`).send({ amount: "10", currency: "BDT" }).expect(200);
     expect(otp.body.data.message).toContain("demo inbox");
   }, 60_000);
+
+  it("puts back the running fraud model after the demo is emptied", async () => {
+    const info = { modelName: `demo-model-${id()}`, modelVersion: "v1", featureSchemaVersion: "v1",
+      artifactChecksum: "a".repeat(64), reviewThreshold: 0.5, declineThreshold: 0.9 };
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify(info), { status: 200 }));
+    vi.stubEnv("FRAUD_MODEL_INFERENCE_URL", "http://fraud-model.test/predict");
+    try {
+      await prisma.fraudModelRegistry.updateMany({ where: { status: "DEPLOYED" }, data: { status: "DISABLED" } });
+      expect(await ensureDemoFraudModel()).toBe(true);
+      const model = await prisma.fraudModelRegistry.findFirstOrThrow({ where: { name: info.modelName } });
+      expect(model).toMatchObject({ status: "DEPLOYED", version: "v1", artifactChecksum: info.artifactChecksum });
+      expect(String(fetchMock.mock.calls[0]?.[0])).toBe("http://fraud-model.test/model-info");
+      // Already deployed: nothing more to do.
+      expect(await ensureDemoFraudModel()).toBe(false);
+      await prisma.fraudModelRegistry.delete({ where: { id: model.id } });
+    } finally {
+      fetchMock.mockRestore();
+      vi.stubEnv("FRAUD_MODEL_INFERENCE_URL", "");
+    }
+  });
 
   it("allows simulated payments on a live server only in demo mode", () => {
     vi.stubEnv("NODE_ENV", "production");

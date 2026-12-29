@@ -7,16 +7,18 @@ import { AppError } from "../../errors/AppError";
 import { ErrorCode } from "../../errors/errorCodes";
 import type { AuthUser } from "../../types/auth";
 import type { RefreshTokenInput } from "../schemas/refresh-token.schema";
+import { revokeAllSessions, SESSION_DAYS, type SessionContext } from "./session.service";
+import { describeDevice, deviceKeyOf } from "../utils/device";
 import { hashRefreshToken } from "../utils/refreshTokenHash";
 import {
   generateAccessToken,
   generateRefreshToken,
 } from "../utils/jwt";
 
-const REFRESH_TOKEN_EXPIRES_IN_DAYS = 7;
 
 export const refreshAccessToken = async (
   input: RefreshTokenInput,
+  context: SessionContext = {},
 ) => {
   let payload: jwt.JwtPayload;
 
@@ -60,6 +62,8 @@ export const refreshAccessToken = async (
       userId: true,
       expiresAt: true,
       revokedAt: true,
+      sessionId: true,
+      session: { select: { revokedAt: true } },
       user: {
         select: {
           id: true,
@@ -80,12 +84,23 @@ export const refreshAccessToken = async (
     );
   }
 
+  // The device was signed out (from another device, by signing out or by a
+  // password change). Its app refreshing once more is expected, not an attack.
+  if (storedToken.session?.revokedAt) {
+    throw new AppError(
+      "This sign-in was ended. Please sign in again.",
+      401,
+      ErrorCode.UNAUTHORIZED,
+    );
+  }
+
   if (storedToken.revokedAt) {
     // An old token coming back means it may have been copied: end every session.
     await prisma.refreshToken.updateMany({
       where: { userId: storedToken.userId, revokedAt: null },
       data: { revokedAt: new Date() },
     });
+    await revokeAllSessions(storedToken.userId, "REFRESH_TOKEN_REUSED");
     await writeSecurityAuditLogSafely({
       action: "REFRESH_TOKEN_REUSE_DETECTED", resource: "USER", resourceId: storedToken.userId,
       userId: storedToken.userId, success: false, failureReason: "Revoked refresh token reused",
@@ -123,13 +138,12 @@ export const refreshAccessToken = async (
     status: storedToken.user.status,
   };
 
-  const newAccessToken = generateAccessToken(authUser);
   const newRefreshToken = generateRefreshToken(authUser);
   const newRefreshTokenHash = hashRefreshToken(newRefreshToken);
 
   const newExpiresAt = new Date(
     Date.now() +
-      REFRESH_TOKEN_EXPIRES_IN_DAYS * 24 * 60 * 60 * 1000,
+      SESSION_DAYS * 24 * 60 * 60 * 1000,
   );
 
   const result = await prisma.$transaction(async (tx) => {
@@ -158,18 +172,38 @@ export const refreshAccessToken = async (
     );
   }
 
+  // Tokens issued before devices were tracked get a session now.
+  const sessionId = storedToken.sessionId ?? (await tx.userSession.create({
+    data: {
+      userId: storedToken.userId,
+      deviceKey: deviceKeyOf(context.deviceId, context.userAgent),
+      deviceLabel: describeDevice(context.userAgent),
+      userAgent: context.userAgent?.slice(0, 500) ?? null,
+      ipAddress: context.ipAddress ?? null,
+      method: "PASSWORD",
+      expiresAt: newExpiresAt,
+    },
+    select: { id: true },
+  })).id;
+  await tx.userSession.update({
+    where: { id: sessionId },
+    data: { lastUsedAt: now, expiresAt: newExpiresAt, ...(context.ipAddress ? { ipAddress: context.ipAddress } : {}) },
+  });
+
   // Create the new refresh token only after successful revocation.
   await tx.refreshToken.create({
     data: {
       userId: storedToken.userId,
+      sessionId,
       tokenHash: newRefreshTokenHash,
       expiresAt: newExpiresAt,
     },
   });
 
+  const sessionUser = { ...authUser, sessionId };
   return {
     user: authUser,
-    accessToken: newAccessToken,
+    accessToken: generateAccessToken(sessionUser),
     refreshToken: newRefreshToken,
   };
   });

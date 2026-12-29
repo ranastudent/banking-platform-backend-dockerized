@@ -16,6 +16,7 @@ export const login = async (
       requestId: req.requestId,
       ipAddress: req.ip,
       userAgent: req.get("user-agent") ?? undefined,
+      deviceId: req.get("x-device-id") ?? undefined,
     });
 
     sendSuccess(
@@ -39,6 +40,7 @@ export const verifyLoginOtp = async (
       requestId: req.requestId,
       ipAddress: req.ip,
       userAgent: req.get("user-agent") ?? undefined,
+      deviceId: req.get("x-device-id") ?? undefined,
     });
     sendSuccess(res, req.requestId, result, 200);
   } catch (error) {

@@ -12,7 +12,11 @@ export const refreshToken = async (
   try {
     const input = req.body as RefreshTokenInput;
 
-    const result = await refreshAccessToken(input);
+    const result = await refreshAccessToken(input, {
+      ipAddress: req.ip,
+      userAgent: req.get("user-agent") ?? undefined,
+      deviceId: req.get("x-device-id") ?? undefined,
+    });
 
     sendSuccess(
       res,

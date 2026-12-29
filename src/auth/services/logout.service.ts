@@ -21,6 +21,7 @@ export const logoutUser = async (
       select: {
         id: true,
         userId: true,
+        sessionId: true,
       },
     });
 
@@ -42,6 +43,13 @@ export const logoutUser = async (
       return false;
     }
 
+    if (storedToken.sessionId) {
+      await tx.userSession.updateMany({
+        where: { id: storedToken.sessionId, revokedAt: null },
+        data: { revokedAt: new Date(), revokedReason: "SIGNED_OUT" },
+      });
+    }
+
     await writeAuditLog(
       {
         userId: storedToken.userId,
@@ -50,7 +58,7 @@ export const logoutUser = async (
         resourceId: storedToken.userId,
         description: "User logged out successfully.",
         ...auditContext,
-        metadata: { refreshTokenRevoked: true },
+        metadata: { refreshTokenRevoked: true, sessionId: storedToken.sessionId },
       },
       tx,
     );

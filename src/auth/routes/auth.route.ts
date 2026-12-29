@@ -26,6 +26,8 @@ import {
 } from "../../middleware/rateLimiter";
 import { authenticate } from "../../middleware/authenticate";
 import { getMe } from "../controllers/me.controller";
+import { finishPasskeySignIn, startPasskeySignIn } from "../services/passkey.service";
+import { passkeySignInSchema } from "../../user/schemas/devices.schema";
 import { isDemoEmail } from "../../demo/demo.config";
 import { AppError } from "../../errors/AppError";
 import { ErrorCode } from "../../errors/errorCodes";
@@ -114,6 +116,18 @@ router.post(
   validate({ body: refreshTokenSchema }),
   logout,
 );
+
+// Passkey sign-in: no password or emailed code (the device checks the person).
+router.post("/passkey/options", sessionRateLimiter, async (req, res) => {
+  res.status(200).json({ success: true, data: await startPasskeySignIn(req.get("origin")), requestId: req.requestId });
+});
+router.post("/passkey/verify", loginRateLimiters[0]!, validate({ body: passkeySignInSchema }), async (req, res) => {
+  const data = await finishPasskeySignIn(req.body, req.get("origin"), {
+    requestId: req.requestId, ipAddress: req.ip,
+    userAgent: req.get("user-agent") ?? undefined, deviceId: req.get("x-device-id") ?? undefined,
+  });
+  res.status(200).json({ success: true, data, requestId: req.requestId });
+});
 
 router.get("/me", authenticate, getMe);
 

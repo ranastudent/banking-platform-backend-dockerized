@@ -4,4 +4,6 @@ export interface AuthUser {
   email: string;
   role: string;
   status: string;
+  /** The signed-in device (session) this access token belongs to, if any. */
+  sessionId?: string | undefined;
 }

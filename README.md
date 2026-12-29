@@ -64,6 +64,8 @@ You need nothing but a browser. Everything below happens on the live demo with t
 5. **Withdrawal:** request 1,500 BDT. Press **Send OTP**, copy the code from the demo inbox, then submit. It waits for an admin.
 6. **Currency exchange:** exchange 20 USD to BDT at the live rate. Larger amounts need an **FX approval request**; send one for 50,000 BDT (purpose: Travel).
 7. **Profile & settings:** the shared demo password cannot be changed, but you can turn on **sign-in codes (two-step sign-in)**. Sign out and back in to see the extra step, then turn it off again.
+8. **Passkeys:** on the same page press **Add a passkey** (current password: the demo password) and confirm with Windows Hello, Touch ID, your phone or a security key. Sign out, then press **Sign in with a passkey** on the sign-in page: no password and no code. It works for staff accounts too.
+9. **Signed-in devices:** the list shows each browser where you are signed in, with **This device** marked. Sign in from a second browser and sign it out from here: it is signed out at once, and a "Sign-in from a new device" email appears in the demo inbox. On the shared demo accounts you see only your own browser's sign-ins.
 
 ### 2. Risk Analyst: Analyst One (about 3 minutes)
 
@@ -102,7 +104,7 @@ Sign in as an admin and open **Fraud Models**. A pre-trained model scores every 
 - **Two-person approval** for exchange rates, reserves, currency changes, model deployment and blocking or unblocking users.
 - **Role-based access checked on the server**, with every staff read of customer data written to the audit log.
 - **A risk engine** that holds suspicious transfers, alongside a **machine learning model** in shadow mode, so both can be compared before trusting the model.
-- **Security:** sign-in codes for staff (optional for customers), password change that signs out every device, rate limiting and token revocation.
+- **Security:** passkeys (WebAuthn, phishing resistant), sign-in codes for staff (optional for customers), a list of signed-in devices with instant sign-out, new-device emails, password change that signs out every device, rate limiting and token revocation.
 - **Tests:** more than 1,550 automated backend tests run against a real PostgreSQL and Redis.
 
 ## Features
@@ -111,6 +113,8 @@ Sign in as an admin and open **Fraud Models**. A pre-trained model scores every 
 - **Financial integrity:** balance locking with a fixed lock order, ledger entries, idempotency keys and database constraints against negative balances.
 - **Foreign exchange:** currencies, exchange rates, reserves and approval workflows.
 - **Authentication:** JWT access and refresh tokens, email OTP, sign-in codes (always on for staff, optional for customers), password change that signs out every session, token revocation and rate limiting.
+- **Passkeys:** sign in with a fingerprint, face or device PIN (WebAuthn via SimpleWebAuthn). Adding one asks for the password again; a passkey replaces both the password and the emailed code, for staff too. Challenges are single-use, expire after 5 minutes and are bound to the website's own address.
+- **Signed-in devices:** each sign-in is a session that survives token refreshes. Users see their devices (browser, IP, method, last active), sign out one or all others, and the signed-out device loses access on its next request. A sign-in from an unknown device sends an email and an in-app alert.
 - **Roles:** Customer, Support, Auditor (read only), Risk Analyst, Admin and Super Admin.
 - **Two person approval:** sensitive administrative changes need a second admin, including blocking, suspending or re-activating a user (with a required reason).
 - **Risk and fraud:** rule based risk scoring, held transfers, alerts, cases, account freeze requests, customer appeals and security incidents.
@@ -250,7 +254,7 @@ Where a free plan allows only one service and no separate worker, set the start 
 
 ## Demo mode
 
-For a public portfolio deployment, `DEMO_MODE=true` adds ready-made accounts for every role with one-click sign-in. Their one-time codes appear in an on-screen demo inbox instead of being emailed. Visitors may try staff, user-status, currency and other back office changes, and turn sign-in codes on or off; only their own profile and password changes are turned off. Real email addresses are masked for demo visitors, also in the audit log CSV download. The owner (a Super Admin that is not a demo account) cannot be blocked or suspended. All other accounts keep the normal rules.
+For a public portfolio deployment, `DEMO_MODE=true` adds ready-made accounts for every role with one-click sign-in. Their one-time codes appear in an on-screen demo inbox instead of being emailed. Visitors may try staff, user-status, currency and other back office changes, turn sign-in codes on or off and add passkeys; only their own profile and password changes are turned off. On a shared demo account a visitor sees and signs out only their own browser's sessions, and new-device emails leave the IP address out. A reset removes every passkey and session. Real email addresses are masked for demo visitors, also in the audit log CSV download. The owner (a Super Admin that is not a demo account) cannot be blocked or suspended. All other accounts keep the normal rules.
 
 For simulated deposits also set `DEPOSIT_EXTERNAL_ENABLED=true`, `PAYMENT_SIMULATOR_ENABLED=true` and `PAYMENT_PROVIDER_MODE=mock`.
 

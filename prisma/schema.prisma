@@ -270,6 +270,8 @@ model User {
   idempotencyRecords       IdempotencyRecord[]      @relation("UserIdempotencyRecords")
   notifications            Notification[]
   refreshTokens            RefreshToken[]
+  sessions                 UserSession[]
+  passkeys                 PasskeyCredential[]
   riskReviews              RiskReview[]             @relation("RiskReviewReviewer")
   monitoringEvents         MonitoringEvent[]
   fraudCasesCreated        FraudCase[]              @relation("FraudCaseCreator")
@@ -763,12 +765,75 @@ model RefreshToken {
   expiresAt DateTime  @map("expires_at")
   revokedAt DateTime? @map("revoked_at")
   createdAt DateTime  @default(now()) @map("created_at")
+  sessionId String?   @map("session_id") @db.Uuid
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session   UserSession? @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@index([expiresAt])
   @@index([revokedAt])
+  @@index([sessionId])
   @@map("refresh_tokens")
+}
+
+/// One signed-in device. Its refresh tokens rotate; the session stays the same.
+model UserSession {
+  id            String         @id @default(uuid()) @db.Uuid
+  userId        String         @map("user_id") @db.Uuid
+  /// Hash of the browser's device id (or of its user agent), to spot new devices.
+  deviceKey     String         @map("device_key")
+  deviceLabel   String         @map("device_label")
+  userAgent     String?        @map("user_agent")
+  ipAddress     String?        @map("ip_address")
+  /// PASSWORD, PASSWORD_AND_CODE or PASSKEY
+  method        String
+  createdAt     DateTime       @default(now()) @map("created_at")
+  lastUsedAt    DateTime       @default(now()) @map("last_used_at")
+  expiresAt     DateTime       @map("expires_at")
+  revokedAt     DateTime?      @map("revoked_at")
+  revokedReason String?        @map("revoked_reason")
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokens RefreshToken[]
+
+  @@index([userId, revokedAt])
+  @@index([userId, deviceKey])
+  @@map("user_sessions")
+}
+
+model PasskeyCredential {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  /// base64url credential id from the authenticator
+  credentialId String    @unique @map("credential_id")
+  publicKey    Bytes     @map("public_key")
+  counter      BigInt    @default(0)
+  transports   String[]  @default([])
+  deviceType   String?   @map("device_type")
+  backedUp     Boolean   @default(false) @map("backed_up")
+  name         String
+  createdAt    DateTime  @default(now()) @map("created_at")
+  lastUsedAt   DateTime? @map("last_used_at")
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("passkey_credentials")
+}
+
+/// A WebAuthn challenge is used once and only for a few minutes.
+model PasskeyChallenge {
+  id         String    @id @default(uuid()) @db.Uuid
+  /// REGISTER (needs the user) or SIGN_IN (any passkey may answer)
+  purpose    String
+  userId     String?   @map("user_id") @db.Uuid
+  challenge  String
+  origin     String
+  rpId       String    @map("rp_id")
+  expiresAt  DateTime  @map("expires_at")
+  consumedAt DateTime? @map("consumed_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  @@index([expiresAt])
+  @@map("passkey_challenges")
 }
 
 enum UserRole {

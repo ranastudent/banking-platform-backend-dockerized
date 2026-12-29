@@ -25,6 +25,7 @@ const corsOptions: CorsOptions = {
     "Authorization",
     "X-Request-ID",
     "Idempotency-Key",
+    "X-Device-Id",
   ],
 
   credentials: true,

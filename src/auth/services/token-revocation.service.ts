@@ -1,5 +1,6 @@
 import { prisma } from "../../config/prisma";
 import { hashRefreshToken } from "../utils/refreshTokenHash";
+import { revokeAllSessions } from "./session.service";
 
 export const revokeRefreshToken = async (
   refreshToken: string,
@@ -21,7 +22,9 @@ export const revokeRefreshToken = async (
 
 export const revokeAllRefreshTokensForUser = async (
   userId: string,
+  reason = "ALL_SIGNED_OUT",
 ): Promise<number> => {
+  await revokeAllSessions(userId, reason);
   // A half-finished staff sign-in (password given, code not yet) ends as well.
   await prisma.loginOtp.updateMany({ where: { userId, consumedAt: null }, data: { consumedAt: new Date() } });
 

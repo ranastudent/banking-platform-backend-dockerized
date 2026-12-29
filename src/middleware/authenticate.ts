@@ -101,6 +101,7 @@ export const authenticate = (
       email: payload.email,
       role: payload.role as AuthUser["role"],
       status: payload.status as AuthUser["status"],
+      sessionId: typeof payload.sid === "string" ? payload.sid : undefined,
     };
 
     // ----------------------------------------------------------
@@ -116,6 +117,10 @@ export const authenticate = (
       .then((current) => {
         if (!current) {
           next(new AppError("Invalid access token", 401, ErrorCode.UNAUTHORIZED));
+          return;
+        }
+        if (current.sessionEnded) {
+          next(new AppError("This sign-in was ended. Please sign in again.", 401, ErrorCode.UNAUTHORIZED));
           return;
         }
         if (current.status !== "ACTIVE") {

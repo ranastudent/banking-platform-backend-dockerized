@@ -17,6 +17,7 @@ export const generateAccessToken = (
       role: user.role,
       status: user.status,
       tokenType: "access",
+      ...(user.sessionId ? { sid: user.sessionId } : {}),
     },
     env.jwtAccessSecret,
     {

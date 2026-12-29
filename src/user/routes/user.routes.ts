@@ -12,6 +12,7 @@ import {
 
 import { changePasswordSchema, twoFactorSchema, updateMyProfileSchema } from "../schemas/user.schema";
 import { passwordResetRateLimiter } from "../../middleware/rateLimiter";
+import devicesRoutes from "./devices.routes";
 
 const router = Router();
 
@@ -33,5 +34,7 @@ router.patch(
 // Both need the current password; limited like password resets against guessing.
 router.post("/me/password", authenticate, passwordResetRateLimiter, validate({ body: changePasswordSchema }), changePassword);
 router.patch("/me/two-factor", authenticate, passwordResetRateLimiter, validate({ body: twoFactorSchema }), updateTwoFactor);
+
+router.use(devicesRoutes);
 
 export default router;

@@ -8,7 +8,7 @@ export const getAdminTest = (
     success: true,
     data: {
       message: "Admin route accessed successfully",
-      user: req.user,
+      user: req.user && { id: req.user.id, email: req.user.email, role: req.user.role, status: req.user.status },
     },
     requestId: req.requestId,
   });

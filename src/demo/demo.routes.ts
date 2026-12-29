@@ -3,6 +3,7 @@ import { AppError } from "../errors/AppError";
 import { ErrorCode } from "../errors/errorCodes";
 import { DEMO_ACCOUNTS, demoPassword, isDemoEmail, isDemoMode } from "./demo.config";
 import { readDemoMail } from "./demo.inbox";
+import { isDemoResetEnabled, resetDemo } from "./demo.reset";
 
 const router = Router();
 const notFound = () => new AppError("Resource not found", 404, ErrorCode.NOT_FOUND);
@@ -12,7 +13,7 @@ router.use((_req, _res, next) => next(isDemoMode() ? undefined : notFound()));
 router.get("/accounts", (req, res) => {
   res.json({
     success: true,
-    data: { password: demoPassword(), accounts: DEMO_ACCOUNTS },
+    data: { password: demoPassword(), accounts: DEMO_ACCOUNTS, resetEnabled: isDemoResetEnabled() },
     requestId: req.requestId,
   });
 });
@@ -23,6 +24,19 @@ router.get("/inbox", async (req, res) => {
   if (typeof email !== "string" || !isDemoEmail(email)) throw notFound();
   res.set("Cache-Control", "no-store");
   res.json({ success: true, data: { messages: await readDemoMail(email) }, requestId: req.requestId });
+});
+
+// Open to any visitor, so a locked-out demo account can always be recovered.
+const COOLDOWN_MS = 60_000;
+let lastReset = 0;
+router.post("/reset", async (req, res) => {
+  if (!isDemoResetEnabled()) throw notFound();
+  if (Date.now() - lastReset < COOLDOWN_MS) {
+    throw new AppError("The demo was reset a moment ago. Please wait a minute", 429, ErrorCode.CONFLICT);
+  }
+  lastReset = Date.now();
+  await resetDemo();
+  res.json({ success: true, data: { reset: true }, requestId: req.requestId });
 });
 
 export default router;

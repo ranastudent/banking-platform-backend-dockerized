@@ -6,6 +6,8 @@ import { prisma } from "../../config/prisma";
 import { ensureRedisConnected, redis } from "../../config/redis";
 import { DEMO_ACCOUNTS, demoPassword, isBlockedForDemo } from "../../demo/demo.config";
 import { seedDemo } from "../../demo/demo.seed";
+import { resetDemo, resetIfIdle } from "../../demo/demo.reset";
+import { isMockPaymentSimulatorEnabled } from "../../config/simulator";
 
 const emails = DEMO_ACCOUNTS.map((a) => a.email);
 const codeFor = async (email: string): Promise<string> =>
@@ -59,14 +61,39 @@ describe("demo mode", () => {
     vi.stubEnv("DEMO_MODE", "true");
   });
 
-  it("stops visitors changing passwords, profiles and staff", async () => {
-    const token = await signIn("superadmin@demo.example");
-    const auth = { Authorization: `Bearer ${token}` };
+  it("lets visitors try staff and currency changes but not change sign-in details", async () => {
+    const auth = { Authorization: `Bearer ${await signIn("superadmin@demo.example")}` };
     await request(app).patch("/api/v1/users/me").set(auth).send({ name: "Changed" }).expect(403);
-    await request(app).post("/api/v1/admin/staff").set(auth).send({}).expect(403);
-    await request(app).patch("/API/V1/Admin/Currencies/USD/Status/").set(auth).send({}).expect(403);
     await request(app).post("/api/v1/auth/reset-password/request").send({ email: "AYESHA@demo.example" }).expect(403);
-    expect(isBlockedForDemo("GET", "/api/v1/admin/staff")).toBe(false);
+    // Mail to an address the visitor typed must not be sent.
+    const made = await request(app).post("/api/v1/admin/staff").set(auth)
+      .send({ name: "Visitor Staff", email: `visitor-${id()}@example.test`, role: "SUPPORT" }).expect(201);
+    expect(made.body.data.invited).toBe(false);
+    expect(isBlockedForDemo("POST", "/api/v1/admin/currencies/disable")).toBe(false);
+  });
+
+  it("does not let anyone block the owner account", async () => {
+    const owner = await prisma.user.create({ data: { name: "Owner", email: `owner-${id()}@example.test`,
+      passwordHash: "x", role: "ADMIN", isSuperAdmin: true, status: "ACTIVE" } });
+    const auth = { Authorization: `Bearer ${await signIn("superadmin@demo.example")}` };
+    for (const status of ["BLOCKED", "SUSPENDED"]) {
+      await request(app).patch(`/api/v1/admin/users/${owner.id}/status`).set(auth).send({ status }).expect(403);
+    }
+    await request(app).patch(`/api/v1/admin/staff/${owner.id}/role`).set(auth).send({ role: "SUPPORT" }).expect(403);
+    expect(await prisma.user.findUnique({ where: { id: owner.id }, select: { status: true, role: true } }))
+      .toEqual({ status: "ACTIVE", role: "ADMIN" });
+    await prisma.user.delete({ where: { id: owner.id } }).catch(() => undefined);
+  });
+
+  it("allows simulated payments on a live server only in demo mode", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("PAYMENT_SIMULATOR_ENABLED", "true");
+    vi.stubEnv("PAYMENT_PROVIDER_MODE", "mock");
+    expect(isMockPaymentSimulatorEnabled()).toBe(true);
+    vi.stubEnv("DEMO_MODE", "false");
+    expect(isMockPaymentSimulatorEnabled()).toBe(false);
+    vi.stubEnv("NODE_ENV", "test");
+    vi.stubEnv("DEMO_MODE", "true");
   });
 
   it("repairs a demo account without duplicating its sample data", async () => {
@@ -78,4 +105,45 @@ describe("demo mode", () => {
     expect(await signIn("tanvir@demo.example")).toEqual(expect.any(String));
     expect(await prisma.transaction.count({ where })).toBe(before);
   }, 60_000);
+
+  it("never empties the database unless reset is switched on", async () => {
+    await request(app).post("/api/v1/demo/reset").expect(404);
+    await expect(resetDemo()).rejects.toThrow("not enabled");
+    vi.stubEnv("DEMO_MODE", "false");
+    vi.stubEnv("DEMO_RESET_ENABLED", "true");
+    await expect(resetDemo()).rejects.toThrow("not enabled");
+    vi.stubEnv("DEMO_MODE", "true");
+    vi.stubEnv("DEMO_RESET_ENABLED", "");
+  });
+
+  it("puts the demo back to its sample state and keeps the owner", async () => {
+    vi.stubEnv("DEMO_RESET_ENABLED", "true");
+    const owner = await prisma.user.create({ data: { name: "Owner", email: `owner-${id()}@example.test`,
+      passwordHash: "kept-hash", role: "ADMIN", isSuperAdmin: true, status: "ACTIVE" } });
+    const oldToken = await signIn("admin1@demo.example");
+    await prisma.currency.update({ where: { code: "USD" }, data: { isActive: false } });
+    await prisma.user.update({ where: { email: "admin2@demo.example" }, data: { status: "BLOCKED" } });
+    const visitor = await prisma.user.create({ data: { name: "Visitor", email: `v-${id()}@example.test`, passwordHash: "x" } });
+
+    await request(app).post("/api/v1/demo/reset").expect(200);
+
+    expect((await prisma.user.findUnique({ where: { id: owner.id } }))?.passwordHash).toBe("kept-hash");
+    expect(await prisma.user.findUnique({ where: { id: visitor.id } })).toBeNull();
+    expect((await prisma.currency.findUnique({ where: { code: "USD" } }))?.isActive).toBe(true);
+    expect(await signIn("admin2@demo.example")).toEqual(expect.any(String));
+    expect(await signIn("ayesha@demo.example")).toEqual(expect.any(String));
+    await request(app).get("/api/v1/auth/me").set("Authorization", `Bearer ${oldToken}`).expect(401);
+    // Pressing it again at once is refused.
+    await request(app).post("/api/v1/demo/reset").expect(429);
+  }, 120_000);
+
+  it("resets a changed demo only after half an hour without changes", async () => {
+    vi.stubEnv("DEMO_RESET_ENABLED", "true");
+    expect(await resetIfIdle(Date.now() + 3_600_000)).toBe(true); // sign-ins above were changes
+    expect(await resetIfIdle(Date.now() + 3_600_000)).toBe(false);
+    await request(app).post("/api/v1/auth/login").send({ email: "nusrat@demo.example", password: demoPassword() });
+    expect(await resetIfIdle(Date.now() + 60_000)).toBe(false);
+    expect(await resetIfIdle(Date.now() + 31 * 60_000)).toBe(true);
+    await prisma.user.deleteMany({ where: { name: "Owner" } });
+  }, 120_000);
 });

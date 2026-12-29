@@ -13,6 +13,7 @@ import { corsMiddleware } from "./config/cors";
 import { generalRateLimiter } from "./middleware/rateLimiter";
 import { env } from "./config/env";
 import routes from "./routes";
+import { demoResetGuard } from "./demo/demo.reset";
 import { openApiSpec, swaggerUiMiddleware } from "./docs/swagger";
 import { metricsHandler } from "./observability/metrics";
 import { registerConfiguredDepositAdapters } from "./deposits/providers/register-configured";
@@ -64,7 +65,7 @@ app.use(express.json({
 }));
 app.use(generalRateLimiter);
 
-app.use("/api/v1", routes);
+app.use("/api/v1", demoResetGuard, routes);
 
 // Interactive OpenAPI/Swagger UI is available only outside production.
 // Open http://localhost:<PORT>/api-docs to explore the documented API.

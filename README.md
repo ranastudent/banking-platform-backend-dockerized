@@ -29,6 +29,10 @@ Staff sign-in and money movements ask for a 6-digit code. For demo accounts it i
 
 Something to try: send money between two customers, then sign in as a Risk Analyst or Admin and review the held transfers.
 
+Deposits work with a built-in payment simulator: choose bKash, Nagad, Rocket, card or Wise, then press **Simulate success**.
+
+Try anything, including staff and currency changes. **Reset demo** at the top restores the sample data; it also happens after 30 minutes without changes.
+
 These are public demo accounts with no real money. Please do not enter real personal information.
 
 ## Features
@@ -168,7 +172,7 @@ It creates the five supported currencies, their empty reserves and one Super Adm
 2. In Staff Management, create a second admin and the other staff. Each sets a password with "Forgot password".
 3. Add exchange rates. Changes that need approval are confirmed by the second admin.
 
-Production requires HTTPS origins in `CORS_ORIGINS` and never enables the mock payment provider. For test money on a demo server, use `PAYMENT_PROVIDER_MODE=sandbox` with Stripe test keys.
+Production requires HTTPS origins in `CORS_ORIGINS`. The mock payment provider stays off in production unless `DEMO_MODE=true`, and then only demo accounts can use it.
 
 ### Single-service hosting
 
@@ -176,7 +180,11 @@ Where a free plan allows only one service and no separate worker, set the start 
 
 ## Demo mode
 
-For a public portfolio deployment, `DEMO_MODE=true` adds ready-made accounts for every role with one-click sign-in. Their one-time codes appear in an on-screen demo inbox instead of being emailed. Password, profile, staff, user-status, currency and fraud-model changes are turned off for them. All other accounts keep the normal rules.
+For a public portfolio deployment, `DEMO_MODE=true` adds ready-made accounts for every role with one-click sign-in. Their one-time codes appear in an on-screen demo inbox instead of being emailed. Visitors may try staff, user-status, currency and other back office changes; only their own profile and password changes are turned off. The owner (a Super Admin that is not a demo account) cannot be blocked or suspended. All other accounts keep the normal rules.
+
+For simulated deposits also set `DEPOSIT_EXTERNAL_ENABLED=true`, `PAYMENT_SIMULATOR_ENABLED=true` and `PAYMENT_PROVIDER_MODE=mock`.
+
+> **`DEMO_RESET_ENABLED=true` empties the database.** It keeps only the owner and rebuilds the sample data on the **Reset demo** button, when the service starts, and after 30 minutes without changes. Set it only for a throwaway demonstration database.
 
 The single-service start script creates and repairs the demo data on every start. With Docker Compose, run `node dist/scripts/seed-demo.js` in the backend container. `DEMO_PASSWORD` overrides the published demo password. Demo staff can see the data of anyone who registers, so keep it on a demonstration database only. Allow for many visitors with `GENERAL_RATE_LIMIT_MAX=2000`.
 

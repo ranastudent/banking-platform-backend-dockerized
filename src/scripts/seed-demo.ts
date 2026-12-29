@@ -5,9 +5,11 @@ import { isDemoMode } from "../demo/demo.config";
 
 const run = async () => {
   if (!isDemoMode()) return console.log("Demo mode is off. No demo data was created.");
-  const { seedDemo } = await import("../demo/demo.seed");
   await ensureRedisConnected();
-  await seedDemo();
+  const { isDemoResetEnabled, resetDemo } = await import("../demo/demo.reset");
+  // A free server that has slept starts here, so every visit begins from the sample data.
+  if (isDemoResetEnabled()) await resetDemo();
+  else await (await import("../demo/demo.seed")).seedDemo();
   console.log("Demo accounts are ready.");
 };
 

@@ -8,6 +8,7 @@ import { AppError } from "../../errors/AppError";
 import { ErrorCode } from "../../errors/errorCodes";
 import { cacheGroups, cacheService } from "../../services/cache.service";
 import { sendEmail } from "../../utils/mailer";
+import { isDemoEmail } from "../../demo/demo.config";
 
 export const STAFF_ROLES = ["ADMIN", "SUPPORT", "AUDITOR", "RISK_ANALYST"] as const;
 export type StaffRole = (typeof STAFF_ROLES)[number];
@@ -59,6 +60,9 @@ export const createStaff = async (
   });
   await refreshUserCache(staff.id);
   let invited = true;
+  // The demo password is public, so a visitor must not be able to send mail to any address.
+  const actor = await prisma.user.findUnique({ where: { id: actorId }, select: { email: true } });
+  if (isDemoEmail(actor?.email)) return { staff, invited: false };
   try {
     await sendEmail({
       to: email,

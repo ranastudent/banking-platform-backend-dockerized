@@ -4,6 +4,7 @@ import { cacheGroups, cacheKeys, cacheService } from "../../services/cache.servi
 import { AppError } from "../../errors/AppError";
 import { ErrorCode } from "../../errors/errorCodes";
 import { revokeAllRefreshTokensForUser } from "../../auth/services/token-revocation.service";
+import { isDemoEmail } from "../../demo/demo.config";
 
 const SAFE_USER_SELECT = {
   id: true,
@@ -16,6 +17,10 @@ const SAFE_USER_SELECT = {
   emailVerifiedAt: true,
   createdAt: true,
 } as const;
+
+// The owner is a super admin that is not a shared demo account.
+const isOwner = (user: { role: string; isSuperAdmin: boolean; email: string }) =>
+  user.role === "ADMIN" && user.isSuperAdmin && !isDemoEmail(user.email);
 
 // An admin account can be blocked or suspended only by a super admin.
 const mayChangeStatus = (
@@ -64,7 +69,7 @@ export const getAdminUsers = async (
   const viewer = await prisma.user.findUnique({ where: { id: viewerId }, select: { id: true, role: true, isSuperAdmin: true } });
   return {
     ...result,
-    users: result.users.map((user) => ({ ...user, canChangeStatus: !!viewer && mayChangeStatus(viewer, user) })),
+    users: result.users.map((user) => ({ ...user, canChangeStatus: !!viewer && !isOwner(user) && mayChangeStatus(viewer, user) })),
   };
 };
 
@@ -117,6 +122,8 @@ export const updateAdminUserStatus = async (
         id: true,
         role: true,
         status: true,
+        isSuperAdmin: true,
+        email: true,
       },
     });
 
@@ -126,6 +133,10 @@ export const updateAdminUserStatus = async (
         404,
         ErrorCode.RESOURCE_NOT_FOUND,
       );
+    }
+
+    if (status !== "ACTIVE" && isOwner(user)) {
+      throw new AppError("The owner account cannot be blocked or suspended", 403, ErrorCode.FORBIDDEN);
     }
 
     if (user.role !== "CUSTOMER") {

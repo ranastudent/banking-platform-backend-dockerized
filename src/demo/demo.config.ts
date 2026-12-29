@@ -30,17 +30,12 @@ export const isDemoEmail = (email: unknown): boolean =>
   isDemoMode() && typeof email === "string" && emails.has(email.trim().toLowerCase());
 
 /**
- * Changes a visitor may not make: they would lock other visitors out or alter
- * the system itself. Matched against the request path without the query.
+ * Changes a visitor may not make: a shared demo account's sign-in details must
+ * stay as published. Everything else may be tried; "Reset demo" undoes it.
+ * Matched against the request path without the query.
  */
 const BLOCKED: ReadonlyArray<readonly [method: RegExp, path: RegExp]> = [
   [/^(PATCH|PUT|DELETE)$/, /^\/api\/v1\/users\/me\/?$/],
-  [/^(PATCH|PUT|DELETE)$/, /^\/api\/v1\/admin\/users\//],
-  [/^(POST|PATCH|PUT|DELETE)$/, /^\/api\/v1\/admin\/staff(\/|$)/],
-  [/^(PATCH|PUT|DELETE)$/, /^\/api\/v1\/admin\/currencies(\/|$)/],
-  [/^(PATCH|PUT|DELETE)$/, /^\/api\/v1\/admin\/accounts\//],
-  [/^(PATCH|PUT|DELETE)$/, /^\/api\/v1\/accounts\/[^/]+\/status\/?$/],
-  [/^(POST|PATCH|PUT|DELETE)$/, /^\/api\/v1\/admin\/fraud-models(\/|$)/],
 ];
 
 export const isBlockedForDemo = (method: string, url: string): boolean => {

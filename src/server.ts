@@ -4,6 +4,7 @@ import { prisma } from "./config/prisma";
 import { ensureRedisConnected, redis } from "./config/redis";
 import { shutdown } from "./utils/shutdown";
 import { startOutboxPublisher } from "./jobs/outbox-publisher";
+import { startDemoIdleReset } from "./demo/demo.reset";
 
 async function startServer() {
   try {
@@ -25,6 +26,7 @@ async function startServer() {
     // Transfer events are persisted in PostgreSQL inside the transfer
     // transaction; this publisher forwards committed events to BullMQ.
     startOutboxPublisher();
+    startDemoIdleReset();
 
     // --------------------------------
     // Start HTTP server

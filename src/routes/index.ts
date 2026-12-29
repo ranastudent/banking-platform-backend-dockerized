@@ -46,6 +46,7 @@ import adminDepositRoutes from "../deposits/routes/admin-deposit.routes";
 import adminChangeRequestRoutes from "../admin/routes/change-request.routes";
 import staffRoutes from "../admin/routes/staff.routes";
 import demoRoutes from "../demo/demo.routes";
+import staffLookupRoutes from "../staff/lookup.routes";
 import { dataAccessGuard } from "../middleware/dataAccessGuard";
 
 const router = Router();
@@ -74,6 +75,7 @@ router.use("/admin/currencies", adminCurrencyRoutes);
 router.use("/admin/exchange-rates", adminExchangeRateRoutes);
 router.use("/admin/currency-reserves",adminCurrencyReserveRoutes,);
 router.use("/admin/approvals", adminApprovalRoutes,);
+router.use("/staff/lookup", staffLookupRoutes);
 router.use("/support/customers",supportCustomerRoutes,);
 router.use("/support/customers/accounts",supportAccountRoutes,);
 router.use("/support/customers",supportTransactionRoutes,);

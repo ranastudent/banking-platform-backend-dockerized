@@ -1,8 +1,8 @@
+import { requestUserStatusChange } from "../services/change-request.service";
 import type { Request, Response } from "express";
 import { AppError } from "../../errors/AppError";
 import { ErrorCode } from "../../errors/errorCodes";
 import {
-  updateAdminUserStatus,
   getAdminUserById,
   getAdminUsers,
 } from "../services/user.service";
@@ -110,20 +110,14 @@ export const updateUserStatus = async (
     );
   }
 
-  const { status } = req.body;
+  const { status, reason } = req.body;
 
-  const user = await updateAdminUserStatus(
-    userId,
-    status,
-    req.user.id,
-    req.ip,
-    req.get("user-agent") ?? undefined,
-    req.requestId,
-  );
+  // Nothing changes until a second admin approves (Change Approvals).
+  const result = await requestUserStatusChange(userId, status, reason, req.user.id);
 
-  res.status(200).json({
+  res.status(202).json({
     success: true,
-    data: user,
+    data: result,
     requestId: req.requestId,
   });
 };

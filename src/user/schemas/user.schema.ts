@@ -22,3 +22,15 @@ export const updateMyProfileSchema = z
 export type UpdateMyProfileInput = z.infer<
   typeof updateMyProfileSchema
 >;
+const password = z
+  .string()
+  .min(8, "Password must be at least 8 characters")
+  .max(128, "Password must not exceed 128 characters");
+
+export const changePasswordSchema = z
+  .object({ currentPassword: z.string().min(1).max(128), newPassword: password })
+  .strict();
+
+export const twoFactorSchema = z
+  .object({ enabled: z.boolean(), currentPassword: z.string().min(1).max(128) })
+  .strict();

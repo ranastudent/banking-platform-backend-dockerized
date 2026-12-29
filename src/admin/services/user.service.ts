@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../../config/prisma";
 import { writeAuditLog } from "../../audit/audit.service";
 import { cacheGroups, cacheKeys, cacheService } from "../../services/cache.service";
@@ -95,132 +96,106 @@ export const getAdminUserById = async (userId: string) => {
   return user;
 };
 
-export const updateAdminUserStatus = async (
+type UserStatusValue = "ACTIVE" | "BLOCKED" | "SUSPENDED";
+type Client = Pick<Prisma.TransactionClient, "user">;
+
+/**
+ * Whether `requesterId` may ask for this status change. Checked when the request
+ * is made and again when a second admin approves it, since things may change.
+ */
+export const checkUserStatusChange = async (
+  client: Client,
   userId: string,
-  status: "ACTIVE" | "BLOCKED" | "SUSPENDED",
-  adminUserId: string,
-  ipAddress?: string,
-  userAgent?: string,
-  requestId?: string,
+  status: UserStatusValue,
+  requesterId: string,
 ) => {
   // Another admin must do this, so an admin can never lock themselves (or the
   // whole back office) out.
-  if (userId === adminUserId) {
-    throw new AppError(
-      "You cannot change the status of your own account",
-      403,
-      ErrorCode.FORBIDDEN,
-    );
+  if (userId === requesterId) {
+    throw new AppError("You cannot change the status of your own account", 403, ErrorCode.FORBIDDEN);
   }
-
-  const updatedUser = await prisma.$transaction(async (tx) => {
-    const user = await tx.user.findUnique({
-      where: {
-        id: userId,
-      },
-      select: {
-        id: true,
-        role: true,
-        status: true,
-        isSuperAdmin: true,
-        email: true,
-      },
-    });
-
-    if (!user) {
-      throw new AppError(
-        "User not found",
-        404,
-        ErrorCode.RESOURCE_NOT_FOUND,
-      );
-    }
-
-    if (status !== "ACTIVE" && isOwner(user)) {
-      throw new AppError("The owner account cannot be blocked or suspended", 403, ErrorCode.FORBIDDEN);
-    }
-
-    if (user.role !== "CUSTOMER") {
-      const actor = await tx.user.findUnique({ where: { id: adminUserId }, select: { id: true, role: true, isSuperAdmin: true } });
-      if (!actor || !mayChangeStatus(actor, user)) {
-        throw new AppError(
-          "Only a super admin can change the status of a staff account",
-          403,
-          ErrorCode.FORBIDDEN,
-        );
-      }
-    }
-
-    // No real change → no audit entry
-    if (user.status === status) {
-      return tx.user.findUnique({
-        where: {
-          id: userId,
-        },
-        select: SAFE_USER_SELECT,
-      });
-    }
-
-    const updated = await tx.user.update({
-      where: {
-        id: userId,
-      },
-      data: {
-        status,
-      },
-      select: SAFE_USER_SELECT,
-    });
-
-    await writeAuditLog(
-      {
-        userId: adminUserId,
-        action: "USER_STATUS_CHANGED",
-        resource: "USER",
-        resourceId: user.id,
-        description: `User status changed from ${user.status} to ${status}.`,
-        ipAddress,
-        userAgent,
-        requestId,
-        metadata: {
-          previousStatus: user.status,
-          newStatus: status,
-        },
-      },
-      tx,
-    );
-
-    if (status === "BLOCKED" && user.status !== "BLOCKED") {
-      await tx.outboxEvent.create({
-        data: {
-          eventType: "NOTIFICATION_REQUESTED",
-          payload: {
-            userId: user.id,
-            notificationType: "ACCOUNT_BLOCKED",
-            title: "Account blocked",
-            message: "Your banking platform account has been blocked. Contact support if you believe this is a mistake.",
-            metadata: {
-              previousStatus: user.status,
-              newStatus: status,
-              changedBy: adminUserId,
-            },
-          },
-        },
-      });
-    }
-
-    return updated;
+  const user = await client.user.findUnique({
+    where: { id: userId },
+    select: { id: true, name: true, role: true, status: true, isSuperAdmin: true, email: true },
   });
+  if (!user) throw new AppError("User not found", 404, ErrorCode.RESOURCE_NOT_FOUND);
+  if (status !== "ACTIVE" && isOwner(user)) {
+    throw new AppError("The owner account cannot be blocked or suspended", 403, ErrorCode.FORBIDDEN);
+  }
+  if (user.role !== "CUSTOMER") {
+    const actor = await client.user.findUnique({ where: { id: requesterId }, select: { id: true, role: true, isSuperAdmin: true } });
+    if (!actor || !mayChangeStatus(actor, user)) {
+      throw new AppError("Only a super admin can change the status of a staff account", 403, ErrorCode.FORBIDDEN);
+    }
+  }
+  if (user.status === status) {
+    throw new AppError(`This user is already ${status}`, 409, ErrorCode.CONFLICT);
+  }
+  return user;
+};
 
-  // Invalidate read caches after the PostgreSQL transaction commits.
+/** Carries out an approved status change inside the approval's database transaction. */
+export const applyUserStatusChange = async (
+  tx: Prisma.TransactionClient,
+  input: {
+    userId: string;
+    status: UserStatusValue;
+    requesterId: string;
+    approverId: string;
+    reason: string;
+    changeRequestId: string;
+    ipAddress?: string;
+    userAgent?: string;
+  },
+) => {
+  if (input.userId === input.approverId) {
+    throw new AppError("You cannot approve a change to your own account", 403, ErrorCode.FORBIDDEN);
+  }
+  const user = await checkUserStatusChange(tx, input.userId, input.status, input.requesterId);
+  const updated = await tx.user.update({ where: { id: user.id }, data: { status: input.status }, select: SAFE_USER_SELECT });
+
+  await writeAuditLog({
+    userId: input.approverId,
+    action: "USER_STATUS_CHANGED",
+    resource: "USER",
+    resourceId: user.id,
+    description: `User status changed from ${user.status} to ${input.status}.`,
+    ipAddress: input.ipAddress,
+    userAgent: input.userAgent,
+    metadata: {
+      previousStatus: user.status,
+      newStatus: input.status,
+      reason: input.reason,
+      requestedBy: input.requesterId,
+      approvedBy: input.approverId,
+      changeRequestId: input.changeRequestId,
+    },
+  }, tx);
+
+  if (input.status === "BLOCKED") {
+    await tx.outboxEvent.create({
+      data: {
+        eventType: "NOTIFICATION_REQUESTED",
+        payload: {
+          userId: user.id,
+          notificationType: "ACCOUNT_BLOCKED",
+          title: "Account blocked",
+          message: "Your banking platform account has been blocked. Contact support if you believe this is a mistake.",
+          metadata: { previousStatus: user.status, newStatus: input.status, changedBy: input.approverId },
+        },
+      },
+    });
+  }
+  return updated;
+};
+
+/** Runs once the approval has been committed. */
+export const afterUserStatusChange = async (userId: string, status: UserStatusValue) => {
   await Promise.all([
     cacheService.invalidateGroup(cacheGroups.user(userId)),
     cacheService.invalidateGroup(cacheGroups.adminUser(userId)),
     cacheService.invalidateGroup(cacheGroups.adminUsers),
   ]);
-
-  // Revoke refresh tokens after BLOCKED/SUSPENDED
-  if (status === "BLOCKED" || status === "SUSPENDED") {
-    await revokeAllRefreshTokensForUser(userId);
-  }
-
-  return updatedUser;
+  // A blocked or suspended user is signed out everywhere.
+  if (status === "BLOCKED" || status === "SUSPENDED") await revokeAllRefreshTokensForUser(userId);
 };

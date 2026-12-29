@@ -8,6 +8,7 @@ import { writeSecurityAuditLogSafely } from "../audit/audit.service";
  */
 const CUSTOMER_DATA: Array<[RegExp, string]> = [
   [/^\/support\/customers/, "CUSTOMER"],
+  [/^\/staff\/lookup/, "CUSTOMER"],
   [/^\/auditor\/(accounts|transactions)/, "CUSTOMER_ACTIVITY"],
   [/^\/transactions\//, "TRANSACTION"],
   [/^\/admin\/users/, "USER"],
@@ -18,7 +19,7 @@ const CUSTOMER_DATA: Array<[RegExp, string]> = [
   [/^\/admin\/decision-appeals/, "DECISION_APPEAL"],
   [/^\/admin\/security-incidents/, "SECURITY_INCIDENT"],
 ];
-const MASKED_PATHS = /^\/(support\/customers|transactions\/|beneficiaries)/;
+const MASKED_PATHS = /^\/(support\/customers|staff\/lookup|transactions\/|beneficiaries)/;
 
 const keepLast = (value: string, count: number) =>
   value.length <= count ? "****" : `${"*".repeat(4)}${value.slice(-count)}`;

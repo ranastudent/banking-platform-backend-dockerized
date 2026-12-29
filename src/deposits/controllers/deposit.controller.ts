@@ -31,7 +31,8 @@ export const getDepositMethods = async (req: Request, res: Response): Promise<vo
         provider,
         displayName: provider === "BKASH" ? "bKash" : provider === "NAGAD" ? "Nagad" :
           provider === "ROCKET" ? "Rocket" : provider === "STRIPE" ? "Card (Visa / Mastercard)" :
-          provider === "WISE" ? "Wise" : provider,
+          provider === "WISE" ? "Wise" : provider === "PAYPAL" ? "PayPal" :
+          provider === "PAYONEER" ? "Payoneer" : provider,
         category: ["BKASH", "NAGAD", "ROCKET"].includes(provider) ? "MOBILE_WALLET" :
           provider === "STRIPE" ? "CARD" : "INTERNATIONAL_PAYMENT",
         ...(provider === "STRIPE" ? {

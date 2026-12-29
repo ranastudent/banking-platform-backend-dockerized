@@ -39,6 +39,7 @@ export const loginUser = async (
       role: true,
       status: true,
       emailVerifiedAt: true,
+      twoFactorEnabled: true,
     },
   });
 
@@ -155,7 +156,8 @@ export const loginUser = async (
     );
   }
 
-  if (isStaffOtpRequired(user.role)) {
+  // Staff always confirm with an emailed code; customers when they turned it on.
+  if (isStaffOtpRequired(user.role) || user.twoFactorEnabled) {
     return startStaffLoginChallenge(user);
   }
 

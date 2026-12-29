@@ -254,6 +254,7 @@ model User {
   emailVerifiedAt          DateTime?                @map("email_verified_at")
   failedLoginAttempts      Int                      @default(0) @map("failed_login_attempts")
   lockedUntil              DateTime?                @map("locked_until")
+  twoFactorEnabled         Boolean                  @default(false) @map("two_factor_enabled")
   createdAt                DateTime                 @default(now()) @map("created_at")
   updatedAt                DateTime                 @updatedAt @map("updated_at")
   accounts                 Account[]
@@ -1877,6 +1878,7 @@ enum AdminChangeType {
   CURRENCY_DISABLE
   FRAUD_MODEL
   TREASURY_FX
+  USER_STATUS
 }
 
 enum AdminChangeStatus {

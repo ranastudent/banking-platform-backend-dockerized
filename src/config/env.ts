@@ -1,4 +1,8 @@
-import "dotenv/config";
+import { config as loadDotenv } from "dotenv";
+
+// Tests take their settings from .env.test only (see vitest.config.ts), never
+// from a developer's own .env, so they behave the same on every machine.
+if (process.env.NODE_ENV !== "test") loadDotenv();
 
 const nodeEnv = process.env.NODE_ENV?.trim() || "development";
 

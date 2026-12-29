@@ -1,6 +1,7 @@
 import { prisma } from "../config/prisma";
 import { writeAuditLog } from "../audit/audit.service";
 import { isDemoMode } from "./demo.config";
+import { runFraudModelInference } from "../monitoring/services/ml-fraud.service";
 
 const db = prisma as any;
 
@@ -57,7 +58,33 @@ const register = async (): Promise<boolean> => {
       description: `Demo setup deployed fraud model ${model.name}:${model.version} in shadow mode.`,
     }, tx);
   });
+  await scoreEarlierTransactions();
   return true;
+};
+
+/*
+ * The sample transactions are booked (and checked by the worker) before the
+ * scoring service has woken up and the model record exists, so they were left
+ * without a score. Score the most recent ones now, once the model is in place.
+ */
+const BACKFILL_LIMIT = 100;
+export const scoreEarlierTransactions = async (): Promise<number> => {
+  const events = await db.monitoringEvent.findMany({
+    where: { transactionId: { not: null } },
+    orderBy: { createdAt: "desc" },
+    distinct: ["transactionId"],
+    take: BACKFILL_LIMIT,
+    select: { id: true, transactionId: true },
+  });
+  let scored = 0;
+  for (const event of events) {
+    try {
+      if (await runFraudModelInference(event)) scored += 1;
+    } catch {
+      // Recorded as an inference failure; the other transactions still get a score.
+    }
+  }
+  return scored;
 };
 
 let pending: Promise<boolean> | null = null;

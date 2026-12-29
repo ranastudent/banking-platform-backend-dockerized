@@ -5,6 +5,7 @@ import { ensureRedisConnected, redis } from "./config/redis";
 import { shutdown } from "./utils/shutdown";
 import { startOutboxPublisher } from "./jobs/outbox-publisher";
 import { startDemoIdleReset } from "./demo/demo.reset";
+import { startFraudModelKeepWarm } from "./monitoring/services/ml-keep-warm";
 
 async function startServer() {
   try {
@@ -27,6 +28,8 @@ async function startServer() {
     // transaction; this publisher forwards committed events to BullMQ.
     startOutboxPublisher();
     startDemoIdleReset();
+    // Optional: keeps a sleeping free-plan scoring service awake while the API is.
+    startFraudModelKeepWarm();
 
     // --------------------------------
     // Start HTTP server

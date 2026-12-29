@@ -173,3 +173,81 @@ describe("shadow mode", () => {
     for (const role of ["AUDITOR", "RISK_ANALYST", "SUPPORT", "CUSTOMER"] as const) expect((await read(role)).status).toBe(403);
   });
 });
+
+describe("QA round: model scores in the demo and on review cards", () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => { globalThis.fetch = realFetch; vi.unstubAllEnvs(); });
+
+  const serve = (model: { name: string }, probability = 0.9) => {
+    vi.stubEnv("FRAUD_MODEL_INFERENCE_URL", "http://ml.test/predict");
+    const calls: string[] = [];
+    globalThis.fetch = (async (input: any) => {
+      calls.push(String(input));
+      return Response.json(answer(probability, { modelName: model.name }));
+    }) as typeof fetch;
+    return calls;
+  };
+
+  it("does not score the copy booked when a held transfer is released (one review, counted once)", async () => {
+    const model = await deployModel();
+    const calls = serve(model);
+    const { source, transaction } = await outgoing(40_000, 0);
+    await prisma.riskAnalysis.create({
+      data: { transactionId: transaction.id, riskScore: 80, riskLevel: "HIGH", decision: "HOLD", reviewStatus: "APPROVED", reasons: [] },
+    });
+    const event = await eventFor(transaction.id, source.id, source.userId);
+    const { runFraudModelInference } = await import("../../monitoring/services/ml-fraud.service");
+    expect(await runFraudModelInference(event)).toBeNull();
+    expect(calls).toHaveLength(0);
+    expect(await prisma.fraudPrediction.count({ where: { transactionId: transaction.id } })).toBe(0);
+  });
+
+  it("still scores a transfer while it is held", async () => {
+    const model = await deployModel();
+    serve(model);
+    const { source, transaction } = await outgoing(40_000, 0);
+    await prisma.transaction.update({ where: { id: transaction.id }, data: { status: "ON_HOLD" } });
+    await prisma.riskAnalysis.create({
+      data: { transactionId: transaction.id, riskScore: 80, riskLevel: "HIGH", decision: "HOLD", reviewStatus: "PENDING", reasons: [] },
+    });
+    const event = await eventFor(transaction.id, source.id, source.userId);
+    const { runFraudModelInference } = await import("../../monitoring/services/ml-fraud.service");
+    expect(await runFraudModelInference(event)).toMatchObject({ transactionId: transaction.id });
+  });
+
+  it("scores the sample transactions that were booked before the demo model existed", async () => {
+    vi.stubEnv("DEMO_MODE", "true");
+    await prisma.fraudModelRegistry.updateMany({ where: { status: "DEPLOYED" }, data: { status: "DISABLED" } });
+    const info = { modelName: `demo-backfill-${id()}`, modelVersion: "1", featureSchemaVersion: "v1", artifactChecksum: CHECKSUM, reviewThreshold: 0.02, declineThreshold: 0.66 };
+    const { source, transaction } = await outgoing(700, 0);
+    await eventFor(transaction.id, source.id, source.userId);
+    vi.stubEnv("FRAUD_MODEL_INFERENCE_URL", "http://ml.test/predict");
+    globalThis.fetch = (async (input: any) => String(input).endsWith("/model-info")
+      ? Response.json(info)
+      : Response.json(answer(0.01, { modelName: info.modelName }))) as typeof fetch;
+    const { ensureDemoFraudModel } = await import("../../demo/demo.fraud-model");
+    expect(await ensureDemoFraudModel()).toBe(true);
+    const model = await prisma.fraudModelRegistry.findFirstOrThrow({ where: { name: info.modelName } });
+    expect(await prisma.fraudPrediction.count({ where: { transactionId: transaction.id, modelRegistryId: model.id } })).toBe(1);
+    await prisma.fraudModelRegistry.update({ where: { id: model.id }, data: { status: "DISABLED" } });
+  }, 60_000);
+
+  it("shows the model's score next to the rules on a held transfer", async () => {
+    const model = await deployModel();
+    serve(model, 0.97);
+    const { source, transaction } = await outgoing(30_000, 0);
+    const destination = await makeAccount((await makeUser()).id);
+    await prisma.transaction.update({ where: { id: transaction.id }, data: { status: "ON_HOLD", destinationAccountId: destination.id } });
+    await prisma.riskAnalysis.create({
+      data: { transactionId: transaction.id, riskScore: 80, riskLevel: "HIGH", decision: "HOLD", reviewStatus: "PENDING", reasons: [] },
+    });
+    const event = await eventFor(transaction.id, source.id, source.userId);
+    const { runFraudModelInference } = await import("../../monitoring/services/ml-fraud.service");
+    await runFraudModelInference(event);
+    const list = await request(app).get("/api/v1/admin/risk-reviews?status=PENDING&limit=100").set((await boss()).auth).expect(200);
+    const items = list.body.data.items as Array<{ transactionId: string; modelScore: any; transaction: object }>;
+    const card = items.find((item) => item.transactionId === transaction.id)!;
+    expect(card.modelScore).toMatchObject({ modelName: model.name, probability: 0.97, flagged: true });
+    expect(card.transaction).not.toHaveProperty("fraudPredictions");
+  });
+});

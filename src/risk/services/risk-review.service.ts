@@ -37,6 +37,11 @@ export const listRiskReviews = async (
             provider: true, metadata: true, createdAt: true,
             sourceAccount: { select: { id: true, accountNumber: true, userId: true, status: true, user: { select: USER_SELECT } } },
             destinationAccount: { select: { id: true, accountNumber: true, user: { select: USER_SELECT } } },
+            // Shadow model's view, shown next to the rules for comparison only.
+            fraudPredictions: {
+              orderBy: { predictedAt: "desc" }, take: 1,
+              select: { modelName: true, modelVersion: true, fraudProbability: true, prediction: true, explanation: true, predictedAt: true },
+            },
           },
         },
         recommendations: {
@@ -55,8 +60,19 @@ export const listRiskReviews = async (
   const items = await Promise.all(rows.map(async (row) => {
     const { tier, amountBdt } = await reviewTierFor(prisma, row.transaction);
     const pending = row.reviewStatus === "PENDING";
+    const { fraudPredictions, ...transaction } = row.transaction;
+    const latest = fraudPredictions[0] as any;
     return {
       ...row,
+      transaction,
+      modelScore: latest ? {
+        modelName: latest.modelName,
+        modelVersion: latest.modelVersion,
+        probability: Number(latest.fraudProbability),
+        flagged: Boolean(latest.prediction?.flagged),
+        reasons: Array.isArray(latest.explanation?.topReasons) ? latest.explanation.topReasons : [],
+        predictedAt: latest.predictedAt,
+      } : null,
       requiredRole: tier,
       amountBdt: amountBdt?.toFixed(2) ?? null,
       viewerCanDecide: pending && mayDecideTier(viewer, tier),

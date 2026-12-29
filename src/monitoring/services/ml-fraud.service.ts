@@ -43,6 +43,7 @@ export const runFraudModelInference = async (event: { id: string; transactionId?
   // One transaction raises several events; it is scored once per model.
   const scored = { transactionId: event.transactionId, modelRegistryId: registry.id };
   if (await db.fraudPrediction.findFirst({ where: scored, select: { id: true } })) return null;
+  if (await isReleasedCopyOfHeldTransfer(event.transactionId)) return null;
 
   const started = Date.now();
   try {
@@ -89,4 +90,17 @@ export const runFraudModelInference = async (event: { id: string; transactionId?
     });
     throw error;
   }
+};
+
+/*
+ * Releasing a held transfer cancels it and books a new transaction that carries
+ * the same (already reviewed) risk decision. The held one was scored; scoring the
+ * copy as well would count one review twice in the model's results.
+ */
+const isReleasedCopyOfHeldTransfer = async (transactionId: string): Promise<boolean> => {
+  const tx = await db.transaction.findUnique({
+    where: { id: transactionId },
+    select: { status: true, riskAnalysis: { select: { decision: true } } },
+  });
+  return tx?.riskAnalysis?.decision === "HOLD" && tx.status !== "ON_HOLD" && tx.status !== "CANCELLED";
 };

@@ -78,7 +78,7 @@ describe("demo mode", () => {
       passwordHash: "x", role: "ADMIN", isSuperAdmin: true, status: "ACTIVE" } });
     const auth = { Authorization: `Bearer ${await signIn("superadmin@demo.example")}` };
     for (const status of ["BLOCKED", "SUSPENDED"]) {
-      await request(app).patch(`/api/v1/admin/users/${owner.id}/status`).set(auth).send({ status }).expect(403);
+      await request(app).patch(`/api/v1/admin/users/${owner.id}/status`).set(auth).send({ status, reason: "Checked by the test suite before the change" }).expect(403);
     }
     await request(app).patch(`/api/v1/admin/staff/${owner.id}/role`).set(auth).send({ role: "SUPPORT" }).expect(403);
     expect(await prisma.user.findUnique({ where: { id: owner.id }, select: { status: true, role: true } }))
@@ -96,6 +96,32 @@ describe("demo mode", () => {
     expect(text).toContain("re***@example.test");
     expect(text).toContain("admin1@demo.example");
     await prisma.user.delete({ where: { id: real.id } });
+  }, 60_000);
+
+  it("hides real email addresses in the audit log CSV download too", async () => {
+    const real = await prisma.user.create({ data: { name: "Real Owner", email: `real-${id()}@example.test`,
+      passwordHash: "x", role: "ADMIN", status: "ACTIVE" } });
+    await prisma.auditLog.create({ data: { userId: real.id, action: "QA_EXPORT_CHECK", entityType: "USER", entityId: real.id,
+      description: `Changed by ${real.email}` } });
+    const token = await signIn("auditor1@demo.example");
+    const csv = await request(app).get("/api/v1/admin/audit-logs/export").query({ action: "QA_EXPORT_CHECK" })
+      .set("Authorization", `Bearer ${token}`).expect(200);
+    expect(csv.headers["content-type"]).toContain("text/csv");
+    expect(csv.text).not.toContain(real.email);
+    expect(csv.text).toContain("re***@example.test");
+    await prisma.auditLog.deleteMany({ where: { action: "QA_EXPORT_CHECK" } });
+    await prisma.user.delete({ where: { id: real.id } });
+  }, 60_000);
+
+  it("keeps demo passwords as published but lets a visitor try sign-in codes", async () => {
+    const token = await signIn("tanvir@demo.example");
+    const auth = { Authorization: `Bearer ${token}` };
+    await request(app).post("/api/v1/users/me/password").set(auth)
+      .send({ currentPassword: demoPassword(), newPassword: "Another-Pass-2026" }).expect(403);
+    await request(app).patch("/api/v1/users/me/two-factor").set(auth).send({ enabled: true, currentPassword: demoPassword() }).expect(200);
+    // The code for the next sign-in shows in the demo inbox.
+    expect(await signIn("tanvir@demo.example")).toEqual(expect.any(String));
+    await request(app).patch("/api/v1/users/me/two-factor").set(auth).send({ enabled: false, currentPassword: demoPassword() }).expect(200);
   }, 60_000);
 
   it("lists each demo customer's account number and points codes to the demo inbox", async () => {

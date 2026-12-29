@@ -58,14 +58,14 @@ afterAll(async () => { for (const cleanup of cleanups) await cleanup(); });
 
 describe("only a super admin changes a staff account", () => {
   const setStatus = (actor: { auth: { Authorization: string } }, userId: string, status = "BLOCKED") =>
-    request(app).patch(`/api/v1/admin/users/${userId}/status`).set(actor.auth).send({ status });
+    request(app).patch(`/api/v1/admin/users/${userId}/status`).set(actor.auth).send({ status, reason: "Checked by the test suite before the change" });
 
   it.each(["SUPPORT", "AUDITOR", "RISK_ANALYST", "ADMIN"] as Role[])("refuses an ordinary admin for %s", async (role) => {
     const admin = await makeUser("ADMIN");
     const staff = await makeUser(role);
     await setStatus(admin, staff.id).expect(403);
     expect((await prisma.user.findUniqueOrThrow({ where: { id: staff.id } })).status).toBe("ACTIVE");
-    await setStatus(await boss(), staff.id).expect(200);
+    await setStatus(await boss(), staff.id).expect(202);
   });
 
   it("still lets an ordinary admin block a customer, and tells the page which buttons work", async () => {
@@ -73,7 +73,7 @@ describe("only a super admin changes a staff account", () => {
     const auditor = await makeUser("AUDITOR");
     const customer = await makeUser();
     const one = async (userId: string) => (await request(app).get(`/api/v1/admin/users/${userId}`).set(admin.auth).expect(200)).body.data;
-    await setStatus(admin, customer.id).expect(200);
+    await setStatus(admin, customer.id).expect(202);
     const list = (await request(app).get("/api/v1/admin/users?limit=100").set(admin.auth).expect(200)).body.data.users as Array<{ role: string; canChangeStatus: boolean }>;
     expect(list.filter((u) => u.role !== "CUSTOMER").every((u) => u.canChangeStatus === false)).toBe(true);
     expect((await one(auditor.id))).toBeTruthy();

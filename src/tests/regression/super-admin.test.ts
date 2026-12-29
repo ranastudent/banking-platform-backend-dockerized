@@ -98,14 +98,15 @@ describe.each(flows)("super admin approval: $name", ({ list, decisionUrl, submit
 
 describe("super admin: admin accounts are protected", () => {
   const setStatus = (actor: User, target: User, status = "BLOCKED") =>
-    request(app).patch(`/api/v1/admin/users/${target.id}/status`).set(actor.auth).send({ status });
+    request(app).patch(`/api/v1/admin/users/${target.id}/status`).set(actor.auth).send({ status, reason: "Checked by the test suite before the change" });
 
   it("lets only a super admin block an admin, while any admin can block a customer", async () => {
     const [admin, other, boss, customer] = [await makeUser("ADMIN"), await makeUser("ADMIN"), await makeUser("SUPER"), await makeUser("CUSTOMER")];
     await setStatus(admin, other).expect(403);
     await setStatus(admin, boss).expect(403);
-    await setStatus(admin, customer).expect(200);
-    await setStatus(boss, other).expect(200);
+    // Allowed to ask; a second admin approves (see admin-user-status.test.ts).
+    await setStatus(admin, customer).expect(202);
+    await setStatus(boss, other).expect(202);
     await setStatus(boss, boss).expect(403);
 
     const listed = async (viewer: User) => {

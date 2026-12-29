@@ -29,9 +29,11 @@ On the sign-in page, click a role under **Explore the demo**, or type an email a
 | Auditor | `auditor1@demo.example` | Read-only records and audit log |
 | Auditor | `auditor2@demo.example` | Second auditor |
 
-Staff sign-in and money movements ask for a 6-digit code. For demo accounts it is not emailed: open **Demo inbox** at the bottom right and copy it from there.
+Staff sign-in and money movements ask for a 6-digit code (customers can turn it on for sign-in too). For demo accounts it is not emailed: open **Demo inbox** at the bottom right and copy it from there.
 
-Exchange-rate, reserve and other back-office change requests always need a second person. A request from an ordinary admin is decided by the Super Admin, and a request from the Super Admin is decided by another admin. To try a transfer, the sign-in page lists each demo customer's account number, and the transfer form offers them as recipients.
+New here? Follow the [guided tour](#guided-tour-for-recruiters-and-reviewers-about-15-minutes) below.
+
+Exchange-rate, reserve, user block and other back-office change requests always need a second person. A request from an ordinary admin is decided by the Super Admin, and a request from the Super Admin is decided by another admin. To try a transfer, the sign-in page lists each demo customer's account number, and the transfer form offers them as recipients.
 
 Something to try: send money between two customers, then sign in as a Risk Analyst or Admin and review the held transfers.
 
@@ -41,16 +43,78 @@ Try anything, including staff and currency changes. **Reset demo** at the top re
 
 These are public demo accounts with no real money. Please do not enter real personal information.
 
+## Guided tour for recruiters and reviewers (about 15 minutes)
+
+You need nothing but a browser. Everything below happens on the live demo with test money.
+
+**Before you start**
+
+- Open https://banking-platform-jm85.onrender.com. The site, the API and the fraud model run on free servers that sleep when idle, so the first page can take about a minute. After that it is quick.
+- Sign in with the role buttons under **Explore the demo** on the sign-in page. To switch role, sign out from the menu at the top right and pick another one.
+- When the site asks for a 6-digit code, open **Demo inbox** at the bottom right and copy it from there. Demo codes are never emailed.
+- The **বাংলা / English** button at the top switches the whole site between Bengali and English.
+- **Reset demo** at the top puts the sample data back. It also happens by itself after 30 minutes without changes, so feel free to try anything.
+
+### 1. Customer: Ayesha (about 4 minutes)
+
+1. **Dashboard and Accounts:** balances in BDT and USD and recent activity.
+2. **Deposit:** choose bKash, enter 1,000, confirm, then open the deposit and press **Simulate success**. The status becomes Settled and the balance goes up only then.
+3. **Transfer:** send 250 BDT to Tanvir. It completes at once.
+4. **Transfer again:** send 35,000 BDT to Nusrat. The risk rules hold it for review ("No money has been moved"). You will release it as an admin in step 3.
+5. **Withdrawal:** request 1,500 BDT. Press **Send OTP**, copy the code from the demo inbox, then submit. It waits for an admin.
+6. **Currency exchange:** exchange 20 USD to BDT at the live rate. Larger amounts need an **FX approval request**; send one for 50,000 BDT (purpose: Travel).
+7. **Profile & settings:** the shared demo password cannot be changed, but you can turn on **sign-in codes (two-step sign-in)**. Sign out and back in to see the extra step, then turn it off again.
+
+### 2. Risk Analyst: Analyst One (about 3 minutes)
+
+1. **Fraud Alerts:** the 35,000 transfer raised an alert with its risk factors and score.
+2. Press **Start a case**: assign it to yourself, set it to Investigating, add a note and a piece of evidence.
+3. In the case press **Request freeze** on the sender's account. Nothing is frozen yet: an admin has to approve it.
+
+### 3. Admin: Admin One (about 4 minutes)
+
+1. **Risk Reviews:** the held 35,000 transfer shows the rules' reasons and, next to them, the **fraud model's score** (for comparison only). Press **Release** and confirm. Transfers of 40,000 BDT and more say "Needs super admin approval".
+2. **Withdrawals:** approve Ayesha's 1,500, then mark it as paid.
+3. **FX Approvals:** approve the 50,000 BDT request.
+4. **Exchange Rates:** propose a new rate, for example EUR 131.75. It waits for a second person.
+5. **Users & Status:** choose a customer, request **Blocked** and write a reason. Nothing changes yet: it goes to **Change Approvals**.
+
+### 4. Super Admin (about 2 minutes)
+
+1. **Change Approvals:** approve Admin One's block request and the new exchange rate. The block now takes effect, and the reason is kept in the audit log.
+2. **Risk Reviews:** decide the 40,000 BDT transfer that only a super admin may decide.
+3. **Staff Management:** change a staff member's role. The owner's real email is masked for demo visitors.
+4. Unblock the customer again the same way (Admin Two can approve a Super Admin's request).
+
+### 5. Support and Auditor (about 2 minutes)
+
+1. **Support One → Customer Search:** find "Ayesha" by name, email or account number, open her transactions and **Record Help**. Forms find customers by name, email, phone or account number, so no internal ids are needed.
+2. As Support, open an admin address such as `/admin/users`: it shows **Access restricted**, and the API refuses it as well.
+3. **Auditor One:** every page is read only. Open **Audit Logs** to see who did what, including the actions above, and download them with **Export CSV**.
+
+### 6. The fraud model (1 minute)
+
+Sign in as an admin and open **Fraud Models**. A pre-trained model scores every outgoing transfer and withdrawal in **shadow mode**: it never holds money or contacts a customer. The page shows the scores, how often the model and the rules agree, and the cases where they disagree.
+
+### What this shows technically
+
+- **Money is handled safely:** a ledger, balance locks, idempotency keys, and database constraints against negative balances.
+- **Two-person approval** for exchange rates, reserves, currency changes, model deployment and blocking or unblocking users.
+- **Role-based access checked on the server**, with every staff read of customer data written to the audit log.
+- **A risk engine** that holds suspicious transfers, alongside a **machine learning model** in shadow mode, so both can be compared before trusting the model.
+- **Security:** sign-in codes for staff (optional for customers), password change that signs out every device, rate limiting and token revocation.
+- **Tests:** more than 1,550 automated backend tests run against a real PostgreSQL and Redis.
+
 ## Features
 
 - **Accounts and money movement:** internal and external transfers, deposits, withdrawals, beneficiaries and transaction history.
 - **Financial integrity:** balance locking with a fixed lock order, ledger entries, idempotency keys and database constraints against negative balances.
 - **Foreign exchange:** currencies, exchange rates, reserves and approval workflows.
-- **Authentication:** JWT access and refresh tokens, email OTP, token revocation and rate limiting.
+- **Authentication:** JWT access and refresh tokens, email OTP, sign-in codes (always on for staff, optional for customers), password change that signs out every session, token revocation and rate limiting.
 - **Roles:** Customer, Support, Auditor (read only), Risk Analyst, Admin and Super Admin.
-- **Two person approval:** sensitive administrative changes need a second admin.
+- **Two person approval:** sensitive administrative changes need a second admin, including blocking, suspending or re-activating a user (with a required reason).
 - **Risk and fraud:** rule based risk scoring, held transfers, alerts, cases, account freeze requests, customer appeals and security incidents.
-- **Audit:** audit logs for administrative and data access actions.
+- **Audit:** audit logs for administrative and data access actions. Staff find customers by name, email, phone or account number (`GET /api/v1/staff/lookup/customers`); those reads are audited and masked for Support.
 
 ## Tech stack
 
@@ -186,7 +250,7 @@ Where a free plan allows only one service and no separate worker, set the start 
 
 ## Demo mode
 
-For a public portfolio deployment, `DEMO_MODE=true` adds ready-made accounts for every role with one-click sign-in. Their one-time codes appear in an on-screen demo inbox instead of being emailed. Visitors may try staff, user-status, currency and other back office changes; only their own profile and password changes are turned off. The owner (a Super Admin that is not a demo account) cannot be blocked or suspended. All other accounts keep the normal rules.
+For a public portfolio deployment, `DEMO_MODE=true` adds ready-made accounts for every role with one-click sign-in. Their one-time codes appear in an on-screen demo inbox instead of being emailed. Visitors may try staff, user-status, currency and other back office changes, and turn sign-in codes on or off; only their own profile and password changes are turned off. Real email addresses are masked for demo visitors, also in the audit log CSV download. The owner (a Super Admin that is not a demo account) cannot be blocked or suspended. All other accounts keep the normal rules.
 
 For simulated deposits also set `DEPOSIT_EXTERNAL_ENABLED=true`, `PAYMENT_SIMULATOR_ENABLED=true` and `PAYMENT_PROVIDER_MODE=mock`.
 
@@ -208,13 +272,15 @@ Common optional settings. See `src/config/env.ts` for validation and defaults.
 | `TRANSACTION_OTP_REQUIRED`, `STAFF_LOGIN_OTP_REQUIRED` | OTP requirements |
 | `TRUST_PROXY` | Number of reverse proxies in front of the API |
 | `FRAUD_MODEL_INFERENCE_URL` | ML service endpoint (set by the Compose override) |
+| `FRAUD_MODEL_API_KEY` | Bearer key the ML service expects (`ML_API_KEY` there) |
 | `FRAUD_MODEL_BDT_PER_UNIT` | Amount scaling for the model, default `120` |
+| `FRAUD_MODEL_KEEP_WARM` | `false` stops the API from calling the ML service's `/health` every 10 minutes (keeps a free-plan service awake) |
 
 ## Fraud model (shadow mode)
 
 `ml-service/` serves a pre-trained ONNX model, [`MuhFawad1/fraud-scoring-model`](https://huggingface.co/MuhFawad1/fraud-scoring-model) (MIT licence). Outgoing transactions are scored and the result is stored next to the rule engine's decision. A score **never** holds money, raises an alert or notifies a customer.
 
-To enable it, an admin registers the running model on the Fraud Models page, then validates, approves and deploys it. A second admin confirms approval and deployment.
+To enable it, an admin registers the running model on the Fraud Models page, then validates, approves and deploys it. A second admin confirms approval and deployment. In demo mode this is done automatically after every reset, and transactions booked before the model was ready are scored too. The latest score is shown on each held transfer in Risk Reviews, for comparison only. A transfer released after review is not scored a second time.
 
 Limitations:
 
@@ -230,7 +296,7 @@ Tests use a separate PostgreSQL database and Redis. Create `.env.test` with test
 docker compose --env-file .env.docker --profile test run --rm --build test-runner
 ```
 
-`npm run typecheck` checks types, and `k6/` holds load test scripts.
+`npm run typecheck` checks types, and `k6/` holds load test scripts. Tests read settings only from `.env.test`, never from your own `.env`, so they behave the same on every machine.
 
 ## Project structure
 

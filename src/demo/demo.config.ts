@@ -36,6 +36,7 @@ export const isDemoEmail = (email: unknown): boolean =>
  */
 const BLOCKED: ReadonlyArray<readonly [method: RegExp, path: RegExp]> = [
   [/^(PATCH|PUT|DELETE)$/, /^\/api\/v1\/users\/me\/?$/],
+  [/^POST$/, /^\/api\/v1\/users\/me\/password\/?$/],
 ];
 
 export const isBlockedForDemo = (method: string, url: string): boolean => {

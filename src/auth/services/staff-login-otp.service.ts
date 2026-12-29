@@ -44,8 +44,8 @@ export const startStaffLoginChallenge = async (user: { id: string; email: string
   try {
     await sendEmail({
       to: user.email,
-      subject: "Banking Platform staff sign-in code",
-      html: `<div><h2>Staff sign-in</h2><p>Use this 6-digit code:</p><h1>${otp}</h1><p>It expires in 5 minutes and can be used only once. If you did not try to sign in, change your password now.</p></div>`,
+      subject: "Banking Platform sign-in code",
+      html: `<div><h2>Sign-in code</h2><p>Use this 6-digit code:</p><h1>${otp}</h1><p>It expires in 5 minutes and can be used only once. If you did not try to sign in, change your password now.</p></div>`,
     });
   } catch (error) {
     await prisma.loginOtp.delete({ where: { id: record.id } }).catch(() => undefined);

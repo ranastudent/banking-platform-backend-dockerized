@@ -12,6 +12,7 @@ const SAFE_USER_SELECT = {
   isSuperAdmin: true,
   status: true,
   emailVerifiedAt: true,
+  twoFactorEnabled: true,
   createdAt: true,
   updatedAt: true,
 } as const;

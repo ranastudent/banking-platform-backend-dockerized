@@ -61,14 +61,14 @@ afterAll(async () => {
 describe("Phase 6: admin cannot lock themselves out", () => {
   it.each(["BLOCKED", "SUSPENDED"])("refuses setting own status to %s", async (status) => {
     const admin = await makeUser("ADMIN");
-    const response = await request(app).patch(`/api/v1/admin/users/${admin.id}/status`).set(admin.auth).send({ status });
+    const response = await request(app).patch(`/api/v1/admin/users/${admin.id}/status`).set(admin.auth).send({ status, reason: "Checked by the test suite before the change" });
     expect(response.status).toBe(403);
     expect((await prisma.user.findUniqueOrThrow({ where: { id: admin.id } })).status).toBe("ACTIVE");
   });
 
-  it("still lets an admin block someone else", async () => {
+  it("still lets an admin ask to block someone else", async () => {
     const [admin, customer] = [await makeUser("ADMIN"), await makeUser()];
-    await request(app).patch(`/api/v1/admin/users/${customer.id}/status`).set(admin.auth).send({ status: "BLOCKED" }).expect(200);
+    await request(app).patch(`/api/v1/admin/users/${customer.id}/status`).set(admin.auth).send({ status: "BLOCKED", reason: "Checked by the test suite before the change" }).expect(202);
   });
 });
 
@@ -263,7 +263,8 @@ describe("Phase 6: separate auth rate limits", () => {
     const key = id();
     for (let i = 0; i < 50; i++) await limited("login", key, { email: `${i}-${id()}@none.test`, password: PASSWORD }).expect(401);
     await limited("login", key, { email: "one-more@none.test", password: PASSWORD }).expect(429);
-  });
+    // 51 deliberately slow password checks (bcrypt) need more than the default 15 s.
+  }, 90_000);
 
   it("does not let register attempts block login", async () => {
     const user = await makeUser();

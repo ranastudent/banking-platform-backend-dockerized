@@ -9,6 +9,7 @@ import type { TreasuryFxInput } from "../schemas/treasury-fx.schema";
 import { assertMayDecide, canApprove, canReject, findParty, PARTY_SELECT } from "./approval-authority";
 import { assertCurrencyCanBeDisabled, changeAdminCurrencyStatus } from "./currency.service";
 import { executeAdminTreasuryFx } from "./treasury-fx.service";
+import { afterUserStatusChange, applyUserStatusChange, checkUserStatusChange } from "./user.service";
 
 /*
  * Two-person rule for changes that affect everyone: one admin asks, a different
@@ -59,6 +60,24 @@ export const requestFraudModelChange = async (modelId: string, action: ModelActi
     type: "FRAUD_MODEL", targetKey: modelId,
     summary: `Fraud model ${model.name}:${model.version}: ${model.status} to ${status}`,
     payload: { modelId, action, fromStatus: model.status, toStatus: status },
+  }, adminUserId);
+};
+
+type UserStatusValue = "ACTIVE" | "BLOCKED" | "SUSPENDED";
+
+/** Blocking, suspending or re-activating a user: one admin asks, with a reason; another approves. */
+export const requestUserStatusChange = async (
+  userId: string,
+  status: UserStatusValue,
+  reason: string,
+  adminUserId: string,
+) => {
+  const user = await checkUserStatusChange(prisma, userId, status, adminUserId);
+  return createChangeRequest({
+    type: "USER_STATUS",
+    targetKey: userId,
+    summary: `Change ${user.name} (${user.email}) from ${user.status} to ${status}: ${reason}`,
+    payload: { userId, status, reason, fromStatus: user.status },
   }, adminUserId);
 };
 
@@ -136,6 +155,11 @@ export const decideChangeRequest = async (
       await changeAdminCurrencyStatus(payload.code, false, reviewerId, ipAddress, userAgent, tx);
     } else if (request.type === "FRAUD_MODEL") {
       await transitionFraudModel(payload.modelId, payload.action, reviewerId, tx);
+    } else if (request.type === "USER_STATUS") {
+      await applyUserStatusChange(tx, {
+        userId: payload.userId, status: payload.status, reason: payload.reason,
+        requesterId: request.requestedById, approverId: reviewerId, changeRequestId: id, ipAddress, userAgent,
+      });
     } else {
       await executeAdminTreasuryFx(payload as TreasuryFxInput, reviewerId, ipAddress, userAgent, undefined, tx);
     }
@@ -145,5 +169,10 @@ export const decideChangeRequest = async (
     description: request.summary, ipAddress, userAgent,
     metadata: { type: request.type, requestedById: request.requestedById, previousStatus: "PENDING", newStatus: status },
   }, tx);
-  return { id, status };
-}, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
+  return { id, status, type: request.type, payload: request.payload as any };
+}, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })).then(async (result) => {
+  if (result.status === "APPROVED" && result.type === "USER_STATUS") {
+    await afterUserStatusChange(result.payload.userId, result.payload.status);
+  }
+  return { id: result.id, status: result.status };
+});

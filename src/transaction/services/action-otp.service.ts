@@ -4,6 +4,7 @@ import { ErrorCode } from "../../errors/errorCodes";
 import { generateOtp } from "../../auth/utils/otp";
 import { hashOtp, compareOtp } from "../../auth/utils/otpHash";
 import { sendEmail } from "../../utils/mailer";
+import { otpDestination } from "../../demo/demo.config";
 
 const OTP_TTL_MS = 5 * 60 * 1000;
 const RESEND_COOLDOWN_MS = 60 * 1000;
@@ -51,7 +52,7 @@ export const requestActionOtp = async (userId: string, purpose: OtpPurpose, deta
     await prisma.transferOtp.delete({ where: { id: record.id } }).catch(() => undefined);
     throw error;
   }
-  return { message: "OTP sent to your registered email. It expires in 5 minutes.", expiresInSeconds: 300 };
+  return { message: `OTP sent to ${otpDestination(user.email)}. It expires in 5 minutes.`, expiresInSeconds: 300 };
 };
 
 export const verifyActionOtp = async (

@@ -20,8 +20,8 @@ On the sign-in page, click a role under **Explore the demo**, or type an email a
 | Customer | `tanvir@demo.example` | Second customer, to send money between |
 | Customer | `nusrat@demo.example` | Third customer |
 | Admin | `admin1@demo.example` | Approvals, users, currencies, exchange rates |
-| Admin | `admin2@demo.example` | Second approver for two-person approvals |
-| Super Admin | `superadmin@demo.example` | Highest approval level, staff overview |
+| Admin | `admin2@demo.example` | Second admin; approves the Super Admin's change requests |
+| Super Admin | `superadmin@demo.example` | Approves the admins' change requests and large held transfers; manages staff |
 | Risk Analyst | `analyst1@demo.example` | Fraud alerts, cases, held transfers |
 | Risk Analyst | `analyst2@demo.example` | Second analyst |
 | Support | `support1@demo.example` | Customer assistance |
@@ -30,6 +30,8 @@ On the sign-in page, click a role under **Explore the demo**, or type an email a
 | Auditor | `auditor2@demo.example` | Second auditor |
 
 Staff sign-in and money movements ask for a 6-digit code. For demo accounts it is not emailed: open **Demo inbox** at the bottom right and copy it from there.
+
+Exchange-rate, reserve and other back-office change requests always need a second person. A request from an ordinary admin is decided by the Super Admin, and a request from the Super Admin is decided by another admin. To try a transfer, the sign-in page lists each demo customer's account number, and the transfer form offers them as recipients.
 
 Something to try: send money between two customers, then sign in as a Risk Analyst or Admin and review the held transfers.
 

@@ -5,6 +5,7 @@ import { ErrorCode } from "../../errors/errorCodes";
 import { generateOtp } from "../../auth/utils/otp";
 import { hashOtp, compareOtp } from "../../auth/utils/otpHash";
 import { sendEmail } from "../../utils/mailer";
+import { otpDestination } from "../../demo/demo.config";
 import type { TransferInput } from "../schemas/transfer.schema";
 import type { ExternalBeneficiaryTransferInput } from "../schemas/beneficiary.schema";
 import { normalizeExternalBeneficiaryReference, isExternalBeneficiaryVerificationAllowedInCurrentMode } from "./beneficiary-provider.validation";
@@ -63,7 +64,7 @@ export const requestTransferOtp = async (userId: string, input: TransferInput) =
     await prisma.transferOtp.delete({ where: { id: otpId } }).catch(() => undefined);
     throw error;
   }
-  return { message: "Transfer OTP sent to your registered email. It expires in 5 minutes.", expiresInSeconds: 300 };
+  return { message: `Transfer OTP sent to ${otpDestination(account.user.email)}. It expires in 5 minutes.`, expiresInSeconds: 300 };
 };
 
 export const verifyTransferOtp = async (userId: string, input: TransferInput, otp: string) => {

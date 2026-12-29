@@ -9,6 +9,7 @@ const SAFE_USER_SELECT = {
   email: true,
   phone: true,
   role: true,
+  isSuperAdmin: true,
   status: true,
   emailVerifiedAt: true,
   createdAt: true,

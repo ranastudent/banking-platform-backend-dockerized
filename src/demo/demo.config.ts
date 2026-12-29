@@ -42,3 +42,27 @@ export const isBlockedForDemo = (method: string, url: string): boolean => {
   const path = (url.split("?")[0] ?? "").toLowerCase();
   return BLOCKED.some(([methods, pattern]) => methods.test(method.toUpperCase()) && pattern.test(path));
 };
+
+/** Where a one-time code goes, in words a visitor understands. */
+export const otpDestination = (email: string): string =>
+  isDemoEmail(email) ? "the demo inbox (bottom right of the screen)" : "your registered email";
+
+const EMAIL_PATTERN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+
+const maskEmail = (email: string): string => {
+  const [local = "", domain = ""] = email.split("@");
+  return `${local.slice(0, 2)}***@${domain}`;
+};
+
+/**
+ * The demo password is public, so anyone can sign in as a demo account. They must
+ * not learn the real addresses of the owner or of visitors who registered. Every
+ * address in the text that is not a demo account (or the viewer's own) is masked.
+ */
+export const maskPrivateEmails = (text: string, viewerEmail: string): string => {
+  const viewer = viewerEmail.trim().toLowerCase();
+  return text.replace(EMAIL_PATTERN, (found) => {
+    const lower = found.toLowerCase();
+    return emails.has(lower) || lower === viewer ? found : maskEmail(found);
+  });
+};

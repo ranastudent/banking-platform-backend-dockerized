@@ -85,6 +85,30 @@ describe("demo mode", () => {
     await prisma.user.delete({ where: { id: owner.id } }).catch(() => undefined);
   });
 
+  it("hides real email addresses from demo accounts", async () => {
+    const real = await prisma.user.create({ data: { name: "Real Person", email: `real-${id()}@example.test`,
+      passwordHash: "x", role: "SUPPORT", status: "ACTIVE" } });
+    const token = await signIn("superadmin@demo.example");
+    const staff = await request(app).get("/api/v1/admin/staff").set("Authorization", `Bearer ${token}`).expect(200);
+    const text = JSON.stringify(staff.body);
+    expect(text).not.toContain(real.email);
+    expect(text).toContain("re***@example.test");
+    expect(text).toContain("admin1@demo.example");
+    await prisma.user.delete({ where: { id: real.id } });
+  }, 60_000);
+
+  it("lists each demo customer's account number and points codes to the demo inbox", async () => {
+    const info = await request(app).get("/api/v1/demo/accounts").expect(200);
+    const customers = info.body.data.accounts.filter((a: { role: string }) => a.role === "CUSTOMER");
+    for (const customer of customers) expect(customer.accountNumber, customer.email).toMatch(/^\d+$/);
+
+    const token = await signIn("ayesha@demo.example");
+    const account = await prisma.account.findFirstOrThrow({ where: { accountNumber: customers[0].accountNumber } });
+    const otp = await request(app).post(`/api/v1/accounts/${account.id}/withdrawals/otp/request`)
+      .set("Authorization", `Bearer ${token}`).send({ amount: "10", currency: "BDT" }).expect(200);
+    expect(otp.body.data.message).toContain("demo inbox");
+  }, 60_000);
+
   it("allows simulated payments on a live server only in demo mode", () => {
     vi.stubEnv("NODE_ENV", "production");
     vi.stubEnv("PAYMENT_SIMULATOR_ENABLED", "true");

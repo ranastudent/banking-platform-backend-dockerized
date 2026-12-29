@@ -6,6 +6,10 @@ REST API for a multi-currency banking application, built with Node.js, TypeScrip
 
 ## Try the demo
 
+**Live demo:** https://banking-platform-jm85.onrender.com (API: https://banking-platform-backend-dockerized.onrender.com/health)
+
+The free host sleeps when idle, so the first visit can take about a minute to load.
+
 On the sign-in page, click a role under **Explore the demo**, or type an email and the password below.
 
 **Password for every demo account:** `Demo-Visitor-2026`

@@ -278,6 +278,7 @@ Common optional settings. See `src/config/env.ts` for validation and defaults.
 | `FRAUD_MODEL_INFERENCE_URL` | ML service endpoint (set by the Compose override) |
 | `FRAUD_MODEL_API_KEY` | Bearer key the ML service expects (`ML_API_KEY` there) |
 | `FRAUD_MODEL_BDT_PER_UNIT` | Amount scaling for the model, default `120` |
+| Waking the ML service | With `FRAUD_MODEL_INFERENCE_URL` set, the API pings the service when it starts and after each sign-in; `GET /api/v1/fraud-model/status` tells signed-in pages whether it is awake, and transactions it missed are scored once it answers |
 | `FRAUD_MODEL_KEEP_WARM` | `false` stops the API from calling the ML service's `/health` every 10 minutes (keeps a free-plan service awake; in demo mode the first answer after a restart also registers the model if the service was asleep when the API started) |
 
 ## Fraud model (shadow mode)

@@ -256,6 +256,36 @@ describe("QA round: model scores in the demo and on review cards", () => {
     await prisma.fraudModelRegistry.update({ where: { id: model.id }, data: { status: "DISABLED" } });
   }, 60_000);
 
+  it("pings the scoring service after sign-in and tells the screen when it is awake", async () => {
+    let up = false;
+    const pings: string[] = [];
+    globalThis.fetch = (async (input: any) => {
+      pings.push(String(input));
+      return up ? Response.json({ status: "ok" }) : new Response("waking", { status: 502 });
+    }) as typeof fetch;
+    const { wakeFraudModel, fraudModelStatus } = await import("../../monitoring/services/ml-keep-warm");
+    const before = process.env.FRAUD_MODEL_INFERENCE_URL;
+    process.env.FRAUD_MODEL_INFERENCE_URL = "http://ml.test/predict";
+    cleanups.push(async () => { process.env.FRAUD_MODEL_INFERENCE_URL = before ?? ""; });
+    const later = (ms: number) => vi.spyOn(Date, "now").mockReturnValue(new Date().getTime() + ms);
+
+    await request(app).get("/api/v1/fraud-model/status").expect(401);
+    await wakeFraudModel();
+    expect(await fraudModelStatus()).toMatchObject({ status: "waking", healthUrl: expect.stringMatching(/\/health$/) });
+    const clock = later(4 * 60_000);
+    expect((await fraudModelStatus()).status).toBe("unavailable");
+    clock.mockRestore();
+
+    up = true;
+    pings.length = 0;
+    const user = await makeUser();
+    await request(app).post("/api/v1/auth/login").send({ email: user.email, password: PASSWORD }).expect(200);
+    await vi.waitFor(() => expect(pings.some((url) => url.endsWith("/health"))).toBe(true));
+    await wakeFraudModel();
+    expect((await fraudModelStatus()).status).toBe("ready");
+    process.env.FRAUD_MODEL_INFERENCE_URL = before ?? "";
+  }, 60_000);
+
   it("shows the model's score next to the rules on a held transfer", async () => {
     const model = await deployModel();
     serve(model, 0.97);

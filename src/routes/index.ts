@@ -46,6 +46,7 @@ import adminDepositRoutes from "../deposits/routes/admin-deposit.routes";
 import adminChangeRequestRoutes from "../admin/routes/change-request.routes";
 import staffRoutes from "../admin/routes/staff.routes";
 import demoRoutes from "../demo/demo.routes";
+import fraudModelStatusRoutes, { wakeFraudModelOnSignIn } from "../monitoring/routes/ml-status.routes";
 import staffLookupRoutes from "../staff/lookup.routes";
 import { dataAccessGuard } from "../middleware/dataAccessGuard";
 
@@ -55,7 +56,8 @@ const router = Router();
 router.use(dataAccessGuard);
 
 router.use("/demo", demoRoutes);
-router.use("/auth", authRoutes);
+router.use("/auth", wakeFraudModelOnSignIn, authRoutes);
+router.use("/fraud-model", fraudModelStatusRoutes);
 router.use("/admin", adminRoutes);
 router.use("/transactions", transactionRoutes);
 router.use("/deposits", depositRoutes);

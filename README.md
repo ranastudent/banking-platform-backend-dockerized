@@ -37,7 +37,7 @@ Exchange-rate, reserve, user block and other back-office change requests always 
 
 Something to try: send money between two customers, then sign in as a Risk Analyst or Admin and review the held transfers.
 
-Deposits work with a built-in payment simulator: choose bKash, Nagad, Rocket, card or Wise, then press **Simulate success**.
+Deposits work with a built-in payment simulator: choose bKash, Nagad, Rocket, card or Wise, then press **Simulate success**. This also works for an account you register with your own email. Such accounts are removed when the demo is reset.
 
 Try anything, including staff and currency changes. **Reset demo** at the top restores the sample data; it also happens after 30 minutes without changes.
 

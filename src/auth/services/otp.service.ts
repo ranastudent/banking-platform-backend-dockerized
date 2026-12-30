@@ -3,7 +3,7 @@ import { generateOtp } from "../utils/otp";
 import { hashOtp } from "../utils/otpHash";
 import { sendRegistrationOtpEmail } from "./email.service";
 
-const OTP_TTL_MS = 10 * 60 * 1000;
+export const OTP_TTL_MS = 10 * 60 * 1000;
 
 export const sendPendingRegistrationOtp = async (
   pendingRegistrationId: string,

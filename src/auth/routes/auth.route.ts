@@ -2,7 +2,7 @@ import { Router } from "express";
 
 import { register } from "../controllers/auth.controller";
 import { login, verifyLoginOtp } from "../controllers/login.controller";
-import { verifyEmailController } from "../controllers/verify-email.controller";
+import { resendVerificationOtpController, verifyEmailController } from "../controllers/verify-email.controller";
 import { refreshToken } from "../controllers/refresh-token.controller";
 import { logout } from "../controllers/logout.controller";
 
@@ -12,7 +12,7 @@ import {
   registerSchema,
 } from "../schemas/auth.schema";
 
-import { verifyEmailSchema } from "../schemas/verifyEmail.schema";
+import { resendVerificationOtpSchema, verifyEmailSchema } from "../schemas/verifyEmail.schema";
 import { refreshTokenSchema } from "../schemas/refresh-token.schema";
 
 import { validate } from "../../middleware/validate";
@@ -101,6 +101,13 @@ router.post(
   otpRateLimiter,
   validate({ body: verifyEmailSchema }),
   verifyEmailController,
+);
+
+router.post(
+  "/verify-email/resend",
+  otpRateLimiter,
+  validate({ body: resendVerificationOtpSchema }),
+  resendVerificationOtpController,
 );
 
 router.post(

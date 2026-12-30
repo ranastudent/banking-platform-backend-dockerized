@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import type { VerifyEmailInput } from "../schemas/verifyEmail.schema";
 import { verifyEmail } from "../services/verify-email.service";
+import { resendRegistrationOtp } from "../services/resend-registration-otp.service";
 import { sendSuccess } from "../../utils/apiResponse";
 
 export const verifyEmailController = async (
@@ -26,4 +27,8 @@ export const verifyEmailController = async (
   } catch (error) {
     next(error);
   }
+};
+export const resendVerificationOtpController = async (req: Request, res: Response): Promise<void> => {
+  const data = await resendRegistrationOtp(req.body as { email: string; password: string });
+  sendSuccess(res, req.requestId, data, 200);
 };

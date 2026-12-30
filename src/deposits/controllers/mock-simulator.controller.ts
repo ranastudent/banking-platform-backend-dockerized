@@ -1,5 +1,4 @@
 import { isMockPaymentSimulatorEnabled } from "../../config/simulator";
-import { isDemoEmail } from "../../demo/demo.config";
 import type { Request, Response } from "express";
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
@@ -19,15 +18,13 @@ const requireUser = (req: Request): AuthUser => {
   return req.user;
 };
 
-const ensureSimulator = (req: Request): void => {
-  if (
-    !isMockPaymentSimulatorEnabled()
-  ) {
+/**
+ * On a live server this is true only in demo mode, where all money is test money,
+ * so visitors who registered with their own email may use it too.
+ */
+const ensureSimulator = (): void => {
+  if (!isMockPaymentSimulatorEnabled()) {
     throw new AppError("Payment simulator is available only in non-production mock mode", 404, ErrorCode.NOT_FOUND);
-  }
-  // On a public demo only the demo accounts may create simulated money.
-  if (process.env.NODE_ENV === "production" && !isDemoEmail(requireUser(req).email)) {
-    throw new AppError("Simulated payments are for demo accounts only", 403, ErrorCode.FORBIDDEN);
   }
 };
 
@@ -36,7 +33,7 @@ const ensureSimulator = (req: Request): void => {
  * authenticated; it settles through the same ledger path as a verified deposit.
  */
 export const completeMockDeposit = async (req: Request, res: Response): Promise<void> => {
-  ensureSimulator(req);
+  ensureSimulator();
   const user = requireUser(req);
   const provider = normalizeProviderSlug(String(req.params.provider || ""));
   if (!provider || !["BKASH", "NAGAD", "ROCKET", "WISE", "STRIPE"].includes(provider)) {
@@ -108,7 +105,7 @@ export const completeMockDeposit = async (req: Request, res: Response): Promise<
  * withdrawal service performs the account debit and ledger entry atomically.
  */
 export const createMockPayout = async (req: Request, res: Response): Promise<void> => {
-  ensureSimulator(req);
+  ensureSimulator();
   const user = requireUser(req);
   const accountId = String(req.params.accountId || "");
   const provider = normalizeProviderSlug(String(req.body?.provider || ""));

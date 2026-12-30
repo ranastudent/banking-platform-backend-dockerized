@@ -8,6 +8,7 @@ import { DEMO_ACCOUNTS, demoPassword, isBlockedForDemo } from "../../demo/demo.c
 import { seedDemo } from "../../demo/demo.seed";
 import { prepareOnStart, resetDemo, resetIfIdle } from "../../demo/demo.reset";
 import { ensureDemoFraudModel } from "../../demo/demo.fraud-model";
+import { hashPassword } from "../../auth/utils/password";
 import { isMockPaymentSimulatorEnabled } from "../../config/simulator";
 
 const emails = DEMO_ACCOUNTS.map((a) => a.email);
@@ -165,6 +166,28 @@ describe("demo mode", () => {
     expect(isMockPaymentSimulatorEnabled()).toBe(false);
     vi.stubEnv("NODE_ENV", "test");
     vi.stubEnv("DEMO_MODE", "true");
+  });
+
+  it("lets a visitor who registered with their own email use the payment simulator", async () => {
+    const email = `visitor-${Date.now()}@example.com`;
+    const password = "Visitor-Own-Pass-123!";
+    const user = await prisma.user.create({
+      data: { name: "Own Email Visitor", email, passwordHash: await hashPassword(password), status: "ACTIVE", emailVerifiedAt: new Date() },
+    });
+    const login = await request(app).post("/api/v1/auth/login").send({ email, password });
+    const token = login.body.data.accessToken as string;
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("PAYMENT_SIMULATOR_ENABLED", "true");
+    vi.stubEnv("PAYMENT_PROVIDER_MODE", "mock");
+    try {
+      const response = await request(app).post("/api/v1/deposits/simulator/BKASH/00000000-0000-0000-0000-000000000000/complete")
+        .set("Authorization", `Bearer ${token}`).send({ outcome: "success" });
+      // Past the gate: the only problem left is that this deposit does not exist.
+      expect([response.status, response.body.error?.message]).toEqual([404, "Deposit not found"]);
+    } finally {
+      vi.stubEnv("NODE_ENV", "test");
+      await prisma.user.update({ where: { id: user.id }, data: { status: "INACTIVE" } });
+    }
   });
 
   it("repairs a demo account without duplicating its sample data", async () => {

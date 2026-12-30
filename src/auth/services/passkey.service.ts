@@ -192,7 +192,17 @@ export const finishPasskeySignIn = async (
     });
     return new AppError(FAILED, 401, ErrorCode.UNAUTHORIZED);
   };
-  if (!passkey) throw await fail("Unknown passkey", null);
+  if (!passkey) {
+    // Most often the demo was reset (it empties every table) while the device
+    // still remembers the passkey. Say so, and give the client a code it can use
+    // to ask the browser to forget the stale passkey.
+    await fail("Unknown passkey", null);
+    throw new AppError(
+      "This passkey is no longer saved on this site. Sign in another way, then add the passkey again.",
+      401,
+      "PASSKEY_NOT_FOUND",
+    );
+  }
 
   let verification;
   try {

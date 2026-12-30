@@ -40,12 +40,15 @@ const rebuild = async () => {
     const owners = await tx.user.findMany({
       where: { role: "ADMIN", isSuperAdmin: true, email: { notIn: demoEmails } },
     });
+    // The owner keeps their passkeys; only the sample data is wiped.
+    const ownerPasskeys = await tx.passkeyCredential.findMany({ where: { userId: { in: owners.map((o) => o.id) } } });
     const tables = await tx.$queryRaw<Array<{ tablename: string }>>`
       SELECT tablename FROM pg_tables WHERE schemaname = current_schema() AND tablename <> '_prisma_migrations'`;
     await tx.$executeRawUnsafe(`TRUNCATE TABLE ${tables.map((t) => `"${t.tablename}"`).join(", ")} CASCADE`);
     for (const owner of owners) {
       await tx.user.create({ data: { ...owner, status: "ACTIVE", failedLoginAttempts: 0, lockedUntil: null } });
     }
+    if (ownerPasskeys.length) await tx.passkeyCredential.createMany({ data: ownerPasskeys });
   }, { maxWait: 10_000, timeout: 60_000 });
 
   await bootstrapSystem({

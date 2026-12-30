@@ -234,7 +234,12 @@ describe("passkeys", () => {
     await prisma.user.update({ where: { id: user.id }, data: { status: "ACTIVE" } });
 
     await request(app).delete(`/api/v1/users/me/passkeys/${saved.body.data.id}`).set(bearer(accessToken)).expect(200);
-    expect((await passkeySignIn(passkey)).status).toBe(401);
+    const removed = await passkeySignIn(passkey);
+    expect(removed.status).toBe(401);
+    // A passkey the server no longer knows (removed, or wiped by a demo reset) gets
+    // its own code, so the app can explain it and ask the browser to forget it.
+    expect(removed.body.error.code).toBe("PASSKEY_NOT_FOUND");
+    expect(removed.body.error.message).toMatch(/no longer saved/);
     expect(await prisma.auditLog.count({ where: { action: "PASSKEY_REMOVED", entityId: user.id } })).toBe(1);
   });
 

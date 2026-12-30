@@ -302,6 +302,19 @@ docker compose --env-file .env.docker --profile test run --rm --build test-runne
 
 `npm run typecheck` checks types, and `k6/` holds load test scripts. Tests read settings only from `.env.test`, never from your own `.env`, so they behave the same on every machine.
 
+### Security tests for money movements
+
+`src/tests/regression/money-api-security.test.ts` calls every API that moves money directly, the way an attacker would without the app, and checks that the request is refused and no balance changes:
+
+- no sign-in, or a staff account, cannot start a customer transfer or withdrawal;
+- a transfer, withdrawal, exchange, external payout or simulated payout needs a one-time code checked on the server;
+- a code is bound to the exact sender, receiver, amount and currency, works once, is locked after five wrong guesses, and is never sent back in an API response;
+- nobody can use another customer's account, code or pending transfer.
+
+## Passkeys
+
+Customers and staff can add a passkey in **Profile & Settings** (the current password is required) and then sign in with **Sign in with a passkey**, with no password or emailed code. The server stores only the public key; the private key never leaves the user's device, and a passkey works only on the website it was made for, so phishing pages cannot use it. Passkeys use the request's `Origin` (which must be in `CORS_ORIGINS`) as the website, so a passkey made on `localhost` does not work on the live site. A demo reset wipes demo accounts' passkeys but keeps the owner's; a sign-in with a wiped passkey returns `PASSKEY_NOT_FOUND`, and the frontend asks the browser to forget it. The frontend README has a step-by-step guide for users.
+
 ## Project structure
 
 ```text

@@ -10,6 +10,8 @@ import { settleVerifiedDeposit } from "../services/deposit.request.service";
 import { normalizeProviderSlug } from "../providers/provider.registry";
 import { prepareWithdrawal } from "../../transaction/services/withdrawal.service";
 import { completeIdempotencyRecord, clearIdempotencyRecord } from "../../middleware/idempotency.middleware";
+import { isMoneyOtpRequired, verifyActionOtp } from "../../transaction/services/action-otp.service";
+import { withdrawalOtpDetails } from "../../transaction/controllers/withdrawal.controller";
 import type { AuthUser } from "../../types/auth";
 
 const requireUser = (req: Request): AuthUser => {
@@ -126,6 +128,13 @@ export const createMockPayout = async (req: Request, res: Response): Promise<voi
   if (!idempotencyKey) throw new AppError("Idempotency-Key is required", 400, ErrorCode.BAD_REQUEST);
 
   try {
+    // A simulated payout still takes money out of the account, so it needs the
+    // same one-time code as a normal withdrawal. Without this a stolen session
+    // could empty an account through the simulator with no code at all.
+    if (user.role === "CUSTOMER" && isMoneyOtpRequired()) {
+      const otp = typeof req.body?.otp === "string" ? req.body.otp.trim() : "";
+      await verifyActionOtp(user.id, "WITHDRAWAL", withdrawalOtpDetails(accountId, { amount, currency }), otp);
+    }
     const result = await prepareWithdrawal(user, accountId, { amount, currency }, {
       auditContext: {
         requestId: req.requestId,

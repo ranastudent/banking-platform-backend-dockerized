@@ -125,7 +125,7 @@ export const processWithdrawal = async (
     requestId: req.requestId,
   });
 };
-const withdrawalOtpDetails = (accountId: string, input: { amount: string; currency: string }) => ({
+export const withdrawalOtpDetails = (accountId: string, input: { amount: string; currency: string }) => ({
   accountId,
   amount: input.amount,
   currency: input.currency,

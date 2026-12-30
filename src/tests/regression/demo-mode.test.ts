@@ -191,6 +191,8 @@ describe("demo mode", () => {
     vi.stubEnv("DEMO_RESET_ENABLED", "true");
     const owner = await prisma.user.create({ data: { name: "Owner", email: `owner-${id()}@example.test`,
       passwordHash: "kept-hash", role: "ADMIN", isSuperAdmin: true, status: "ACTIVE" } });
+    const ownerPasskey = await prisma.passkeyCredential.create({ data: { userId: owner.id, credentialId: `cred-${id()}`,
+      publicKey: Buffer.from([1, 2, 3]), counter: 0, transports: [], name: "Owner laptop" } });
     const oldToken = await signIn("admin1@demo.example");
     await prisma.currency.update({ where: { code: "USD" }, data: { isActive: false } });
     await prisma.user.update({ where: { email: "admin2@demo.example" }, data: { status: "BLOCKED" } });
@@ -199,6 +201,7 @@ describe("demo mode", () => {
     await request(app).post("/api/v1/demo/reset").expect(200);
 
     expect((await prisma.user.findUnique({ where: { id: owner.id } }))?.passwordHash).toBe("kept-hash");
+    expect((await prisma.passkeyCredential.findUnique({ where: { id: ownerPasskey.id } }))?.name).toBe("Owner laptop");
     expect(await prisma.user.findUnique({ where: { id: visitor.id } })).toBeNull();
     expect((await prisma.currency.findUnique({ where: { code: "USD" } }))?.isActive).toBe(true);
     expect(await signIn("admin2@demo.example")).toEqual(expect.any(String));

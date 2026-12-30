@@ -4,7 +4,7 @@ import { ErrorCode } from "../errors/errorCodes";
 import { DEMO_ACCOUNTS, demoPassword, isDemoEmail, isDemoMode } from "./demo.config";
 import { readDemoMail } from "./demo.inbox";
 import { prisma } from "../config/prisma";
-import { isDemoResetEnabled, resetDemo } from "./demo.reset";
+import { isDemoResetEnabled, isResetting, resetDemo } from "./demo.reset";
 
 const router = Router();
 const notFound = () => new AppError("Resource not found", 404, ErrorCode.NOT_FOUND);
@@ -26,9 +26,14 @@ const withAccountNumbers = async () => {
 
 router.get("/accounts", async (req, res) => {
   res.set("Cache-Control", "no-store");
+  // The tables are locked while the data is rebuilt, so do not query them then.
+  const resetting = isDemoResetEnabled() && isResetting();
   res.json({
     success: true,
-    data: { password: demoPassword(), accounts: await withAccountNumbers(), resetEnabled: isDemoResetEnabled() },
+    data: {
+      password: demoPassword(), accounts: resetting ? [] : await withAccountNumbers(),
+      resetEnabled: isDemoResetEnabled(), resetting,
+    },
     requestId: req.requestId,
   });
 });

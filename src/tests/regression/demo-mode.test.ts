@@ -6,7 +6,7 @@ import { prisma } from "../../config/prisma";
 import { ensureRedisConnected, redis } from "../../config/redis";
 import { DEMO_ACCOUNTS, demoPassword, isBlockedForDemo } from "../../demo/demo.config";
 import { seedDemo } from "../../demo/demo.seed";
-import { resetDemo, resetIfIdle } from "../../demo/demo.reset";
+import { prepareOnStart, resetDemo, resetIfIdle } from "../../demo/demo.reset";
 import { ensureDemoFraudModel } from "../../demo/demo.fraud-model";
 import { isMockPaymentSimulatorEnabled } from "../../config/simulator";
 
@@ -220,4 +220,31 @@ describe("demo mode", () => {
     expect(await resetIfIdle(Date.now() + 31 * 60_000)).toBe(true);
     await prisma.user.deleteMany({ where: { name: "Owner" } });
   }, 120_000);
+
+  it("keeps an unchanged demo at start-up and rebuilds it after a change", async () => {
+    vi.stubEnv("DEMO_RESET_ENABLED", "true");
+    await redis.del("demo:data:clean");
+    await prepareOnStart();
+    const balance = async () => (await prisma.user.findUnique({ where: { email: "nusrat@demo.example" } }))!.id;
+    const first = await balance();
+
+    // A restart with untouched data, even after someone signed in, keeps it.
+    const token = await signIn("admin1@demo.example");
+    await prepareOnStart();
+    expect(await balance()).toBe(first);
+
+    // Any other change means the next start rebuilds.
+    await request(app).patch("/api/v1/admin/currencies/USD").set("Authorization", `Bearer ${token}`).send({});
+    await vi.waitFor(async () => expect(await redis.get("demo:data:clean")).toBeNull());
+    await prepareOnStart();
+    expect(await balance()).not.toBe(first);
+
+    // While it rebuilds, the account list says so instead of waiting on the database.
+    await redis.del("demo:data:clean");
+    const running = prepareOnStart();
+    const during = await request(app).get("/api/v1/demo/accounts").expect(200);
+    expect(during.body.data).toMatchObject({ resetting: true, accounts: [] });
+    await running;
+    await redis.del("demo:data:clean");
+  }, 180_000);
 });

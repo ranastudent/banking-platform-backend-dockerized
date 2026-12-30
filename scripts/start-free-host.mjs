@@ -13,9 +13,10 @@ function runOnce(label, command, args) {
 }
 
 runOnce("database migration", "npx", ["--no-install", "prisma", "migrate", "deploy"]);
-runOnce("first-time setup", process.execPath, ["dist/scripts/bootstrap-admin.js"]);
-// Does nothing unless DEMO_MODE=true.
-runOnce("demo setup", process.execPath, ["dist/scripts/seed-demo.js"]);
+
+// The server creates the currencies, first super admin and demo data after it
+// starts listening, so a woken free server answers sooner.
+process.env.PREPARE_ON_START = "true";
 
 await import("../dist/server.js");
 await import("../dist/jobs/worker.js");

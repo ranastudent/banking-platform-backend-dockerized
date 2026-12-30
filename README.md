@@ -250,7 +250,7 @@ Production requires HTTPS origins in `CORS_ORIGINS`. The mock payment provider s
 
 ### Single-service hosting
 
-Where a free plan allows only one service and no separate worker, set the start command to `node scripts/start-free-host.mjs`. It applies migrations, creates the currencies and first super admin if missing, and runs the API and worker in one process. A service that sleeps when idle also pauses the scheduled jobs.
+Where a free plan allows only one service and no separate worker, set the start command to `node scripts/start-free-host.mjs`. It applies migrations, runs the API and worker in one process, and creates the currencies and first super admin if missing once it is listening. A service that sleeps when idle also pauses the scheduled jobs.
 
 ## Demo mode
 
@@ -258,7 +258,7 @@ For a public portfolio deployment, `DEMO_MODE=true` adds ready-made accounts for
 
 For simulated deposits also set `DEPOSIT_EXTERNAL_ENABLED=true`, `PAYMENT_SIMULATOR_ENABLED=true` and `PAYMENT_PROVIDER_MODE=mock`.
 
-> **`DEMO_RESET_ENABLED=true` empties the database.** It keeps only the owner and rebuilds the sample data on the **Reset demo** button, when the service starts, and after 30 minutes without changes. Set it only for a throwaway demonstration database.
+> **`DEMO_RESET_ENABLED=true` empties the database.** It keeps only the owner and rebuilds the sample data on the **Reset demo** button, when the service starts after changes were made (or the sample data is a day old or from an older release), and after 30 minutes without changes. Set it only for a throwaway demonstration database.
 
 The single-service start script creates and repairs the demo data on every start. With Docker Compose, run `node dist/scripts/seed-demo.js` in the backend container. `DEMO_PASSWORD` overrides the published demo password. Demo staff can see the data of anyone who registers, so keep it on a demonstration database only. Allow for many visitors with `GENERAL_RATE_LIMIT_MAX=2000`.
 

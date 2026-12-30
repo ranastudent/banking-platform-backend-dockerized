@@ -4,7 +4,7 @@ import { prisma } from "./config/prisma";
 import { ensureRedisConnected, redis } from "./config/redis";
 import { shutdown } from "./utils/shutdown";
 import { startOutboxPublisher } from "./jobs/outbox-publisher";
-import { startDemoIdleReset } from "./demo/demo.reset";
+import { prepareOnStart, startDemoIdleReset } from "./demo/demo.reset";
 import { startFraudModelKeepWarm } from "./monitoring/services/ml-keep-warm";
 
 async function startServer() {
@@ -28,6 +28,13 @@ async function startServer() {
     // transaction; this publisher forwards committed events to BullMQ.
     startOutboxPublisher();
     startDemoIdleReset();
+    // Single free service only: set up the data while already listening.
+    if (process.env.PREPARE_ON_START === "true") {
+      void prepareOnStart().catch((error: unknown) => {
+        console.error("Start-up data setup failed:", error instanceof Error ? error.message : error);
+        process.exit(1);
+      });
+    }
     // Optional: keeps a sleeping free-plan scoring service awake while the API is.
     startFraudModelKeepWarm();
 

@@ -19,6 +19,13 @@ export const isDemoResetEnabled = (): boolean =>
 const IDLE_MS = 30 * 60 * 1000;
 const demoEmails = DEMO_ACCOUNTS.map((account) => account.email as string);
 
+// Set after a reset, removed by the first change. While it is there a restarted
+// server can use the data as it is. It expires so the samples stay recent.
+const CLEAN_KEY = "demo:data:clean";
+const CLEAN_SECONDS = 24 * 60 * 60;
+// A new version of the app may bring other sample data.
+const release = () => process.env.RENDER_GIT_COMMIT?.trim() || "local";
+
 let running: Promise<void> | null = null;
 let changedAt: number | null = null;
 
@@ -57,6 +64,7 @@ const rebuild = async () => {
   });
   await seedDemo();
   await clearRedisData();
+  await redis.set(CLEAN_KEY, release(), { EX: CLEAN_SECONDS });
 };
 
 export const resetDemo = (): Promise<void> => {
@@ -71,6 +79,42 @@ export const resetDemo = (): Promise<void> => {
   return running;
 };
 
+const isStillClean = async (): Promise<boolean> => {
+  await ensureRedisConnected();
+  if ((await redis.get(CLEAN_KEY)) !== release()) return false;
+  return (await prisma.user.count({ where: { email: { in: demoEmails } } })) === demoEmails.length;
+};
+
+const prepare = async () => {
+  if (isDemoResetEnabled()) {
+    if (!(await isStillClean())) await rebuild();
+    return;
+  }
+  await bootstrapSystem({
+    email: process.env.DEFAULT_ADMIN_EMAIL ?? "",
+    password: process.env.DEFAULT_ADMIN_PASSWORD ?? "",
+  });
+  if (isDemoMode()) await seedDemo();
+};
+
+/**
+ * Data setup for a server that starts listening at once (the single free
+ * service). Until it finishes, demo visitors are asked to wait. An unchanged
+ * demo is not rebuilt, so a server that only slept is ready straight away.
+ */
+export const prepareOnStart = (): Promise<void> => {
+  running ??= prepare()
+    .then(() => {
+      console.log("Start-up data is ready.");
+      if (isDemoMode()) ensureDemoFraudModelInBackground();
+    })
+    .finally(() => { running = null; });
+  return running;
+};
+
+// Signing in does not make the sample data worth rebuilding at the next start.
+const SIGN_IN = /^\/api\/v1\/auth\/(login|passkey)(\/|$)/;
+
 // Sign-in upkeep is not a change somebody made to the demo.
 const NOT_A_CHANGE = /^\/api\/v1\/(auth\/(refresh|logout)|demo\/)/;
 
@@ -82,7 +126,12 @@ export const demoResetGuard = (req: Request, res: Response, next: NextFunction) 
     res.set("Retry-After", "10");
     return next(new AppError("The demo is being reset. Please try again in a few seconds", 503, ErrorCode.SERVICE_UNAVAILABLE));
   }
-  if (!["GET", "HEAD", "OPTIONS"].includes(req.method) && !NOT_A_CHANGE.test(path)) changedAt = Date.now();
+  if (!["GET", "HEAD", "OPTIONS"].includes(req.method) && !NOT_A_CHANGE.test(path)) {
+    changedAt = Date.now();
+    if (!SIGN_IN.test(path)) {
+      redis.del(CLEAN_KEY).catch((error: unknown) => console.error("Demo change was not noted:", error));
+    }
+  }
   next();
 };
 

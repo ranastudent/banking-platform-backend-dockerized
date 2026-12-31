@@ -10,6 +10,8 @@ REST API for a multi-currency banking application, built with Node.js, TypeScrip
 
 **On a phone:** open the live demo link and install it as an app (PWA). On Android use **Install app**; on iPhone use **Share**, then **Add to Home Screen**.
 
+**Android app (APK):** [download bank-demo.apk](https://fintech-portfolio-demo.onrender.com/downloads/bank-demo.apk)
+
 The free host sleeps when idle, so the first visit can take about a minute to load.
 
 On the sign-in page, click a role under **Explore the demo**, or type an email and the password below.

@@ -8,6 +8,8 @@ REST API for a multi-currency banking application, built with Node.js, TypeScrip
 
 **Live demo:** https://fintech-portfolio-demo.onrender.com (API: https://banking-platform-backend-dockerized.onrender.com/health)
 
+**On a phone:** open the live demo link and install it as an app (PWA). On Android use **Install app**; on iPhone use **Share**, then **Add to Home Screen**.
+
 The free host sleeps when idle, so the first visit can take about a minute to load.
 
 On the sign-in page, click a role under **Explore the demo**, or type an email and the password below.
@@ -246,7 +248,7 @@ It creates the five supported currencies, their empty reserves and one Super Adm
 2. In Staff Management, create a second admin and the other staff. Each sets a password with "Forgot password".
 3. Add exchange rates. Changes that need approval are confirmed by the second admin.
 
-Production requires HTTPS origins in `CORS_ORIGINS`. The mock payment provider stays off in production unless `DEMO_MODE=true`, and then only demo accounts can use it.
+Production requires HTTPS origins in `CORS_ORIGINS`. The mock payment provider stays off in production unless `DEMO_MODE=true`, and then any signed-in customer can use it for their own deposits; no real money moves.
 
 ### Single-service hosting
 
